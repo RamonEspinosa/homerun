@@ -202,17 +202,17 @@ func TestOlderVersionsTakeThisOneAndGoBack(t *testing.T) {
 		return to
 	}
 	older := map[string]map[string][]byte{}
-	for commit, v := range map[string][2]string{"92c46a3": {"v0.1.0", "release"}, "b99d98e": {"source-b99d98e", "main"}, "06ed642": {"source-06ed642", "main"}} {
+	for commit, v := range map[string][2]string{"28c6916": {"v0.2.0", "release"}, "53615fb": {"source-53615fb", "main"}} {
 		older[v[0]] = build(source(commit), v[0], v[1], "1000")
 	}
 	now := source("HEAD")
-	good := build(now, "v0.2.0", "release", "2000")
+	good := build(now, "v0.3.0", "release", "2000")
 	tidy := filepath.Join(now, "internal/service/tidy.go")
 	raw, _ := os.ReadFile(tidy)
 	if err := os.WriteFile(tidy, []byte(strings.Replace(string(raw), "seen := map", "panic(\"broken\")\n\tseen := map", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	broken := build(now, "v0.2.0", "release", "2000")
+	broken := build(now, "v0.3.0", "release", "2000")
 
 	disk := []byte("disk")
 	const version1 = "2026.12.24.1"
@@ -255,10 +255,10 @@ func TestOlderVersionsTakeThisOneAndGoBack(t *testing.T) {
 				if out := run("update"); !strings.Contains(out, "Up to date") { // it remembers list 1
 					t.Fatal("list 1 is not what it has")
 				}
-				srv.Publish(release.Index{Number: 2, Program: srv.Program("v0.2.0", time.Unix(2000, 0), next)})
-				want, wanted, says := "v0.2.0", next, "updated to homerun v0.2.0"
+				srv.Publish(release.Index{Number: 2, Program: srv.Program("v0.3.0", time.Unix(2000, 0), next)})
+				want, wanted, says := "v0.3.0", next, "updated to homerun v0.3.0"
 				if kind == "broken" {
-					want, wanted, says = version, files, "v0.2.0 was taken back"
+					want, wanted, says = version, files, "v0.3.0 was taken back"
 				}
 				if out := run("update"); !strings.Contains(out, says) {
 					t.Errorf("update does not say %q", says)
