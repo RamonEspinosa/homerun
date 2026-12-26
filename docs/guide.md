@@ -118,7 +118,84 @@ A job gets 2 CPUs and 3 GB of memory unless you [change that](#more-or-bigger-jo
 
 Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's included usage. To come back, add it again.
 
-**If the machine is off, jobs do not move by themselves.** After you delete the variable, cancel the runs that wait and start new ones, for example with a new push. Whether *Re-run* picks up the change is not tested.
+**If the machine is off, jobs do not move by themselves.** They wait, and fail after 24 hours. These steps need only GitHub's own tool [`gh`](https://cli.github.com), on any computer where you are logged in with it (`gh auth login`), so they also work when the machine cannot be reached.
+
+**1. Switch the repo.** Put your repo in place of `owner/repo`:
+
+```sh
+# New runs use GitHub's runners
+gh variable delete CI_RUNNER -R owner/repo
+
+# New runs use the machine again (ci-linux-arm64 on ARM)
+gh variable set CI_RUNNER --body ci-linux-x64 -R owner/repo
+```
+
+A [size of its own](#a-size-of-its-own-for-some-jobs) has its own variable, so switch that, too. For the size `large`:
+
+```sh
+gh variable delete CI_RUNNER_LARGE -R owner/repo
+gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R owner/repo
+```
+
+`gh variable list -R owner/repo` shows what is set. If you chose [another label](#daily-use), use that one: note it before you delete the variable.
+
+**For several repos**, list them once. If a variable is not there, `gh` says so and the loop goes on:
+
+```sh
+# All to GitHub's runners
+for repo in owner/one owner/two owner/three; do
+  for name in CI_RUNNER CI_RUNNER_LARGE; do
+    gh variable delete "$name" -R "$repo"
+  done
+done
+
+# All back to the machine. Leave out the second line if you have no size "large"
+for repo in owner/one owner/two owner/three; do
+  gh variable set CI_RUNNER --body ci-linux-x64 -R "$repo"
+  gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R "$repo"
+done
+```
+
+**2. Cancel the runs that wait.** They keep the old label. A run in which other jobs have begun already can be listed as `in_progress`:
+
+```sh
+gh run list -R owner/repo --status queued
+gh run list -R owner/repo --status in_progress
+gh run cancel RUN_ID -R owner/repo
+```
+
+**3. Start them again**, as new runs:
+
+- **After a push:** push again. `git commit --allow-empty -m "Run CI again"` makes a commit without changes.
+- **For a pull request:** push to its branch, or close and reopen it. Reopening starts workflows that do not limit the `types` of `pull_request`.
+- **With `workflow_dispatch` in the workflow:** `gh workflow run ci.yml -R owner/repo --ref BRANCH`.
+
+Whether *Re-run* picks up the changed variable is not tested, and GitHub's documentation does not say.
+
+### Get an alert when the machine is off
+
+`homerun` can call a URL every 5 minutes while the machine can take jobs. A monitoring service that expects these pings alerts you when they stop: the machine is off or offline, the network check failed, the token has expired, or one of the repos has a problem. Long jobs and updates do not stop them. This is off until you set a URL.
+
+With [Healthchecks.io](https://healthchecks.io), as an example; it has a free plan, and was not tried with `homerun`:
+
+1. Create a check there. Set its period to 5 minutes and its grace time to 1 hour. A restart or an update then causes no alert, and you still have most of the 24 hours.
+2. Choose where its alerts go, such as your email.
+3. Copy the check's ping URL. On the machine, run this and paste it:
+
+   ```sh
+   homerun ping set
+   ```
+
+4. After a minute, `homerun status` says whether the last ping worked.
+
+To see an alert once, turn the machine off for longer than the grace time.
+
+- **What is sent:** a plain `GET` request without names of repos or jobs. The service sees your internet address, and that the program is `homerun`.
+- **The URL is a secret:** whoever has it can send pings, and hide that your machine is off. `homerun` stores it readable only by you, and shows it neither in `status` nor in the log.
+- **A ping that fails** changes nothing for jobs. It is tried again after a minute.
+- **To turn it off:** `homerun ping off`. Also pause or delete the check, or it alerts you. The same goes for a planned break and before you uninstall `homerun`.
+
+Another service works if it accepts `GET` and answers with a success, without sending the request on to another URL.
 
 ## Daily use
 
@@ -130,6 +207,7 @@ Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's
 | `homerun login` | Renews or switches the GitHub credential |
 | `homerun config` | Shows or changes settings |
 | `homerun size` | Gives some jobs more CPU and memory than others |
+| `homerun ping` | Turns [alerts for a machine that is off](#get-an-alert-when-the-machine-is-off) on or off |
 | `homerun cache clear` | Deletes caches, for the repos named or with `--all` |
 | `homerun test` | Checks again that jobs can run safely |
 | `homerun update` | Installs the newest signed release now, which otherwise happens by itself |
