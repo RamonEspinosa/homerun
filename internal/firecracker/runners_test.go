@@ -153,7 +153,7 @@ func TestANewerRunnerIsFetchedTriedAndThenUsedByAll(t *testing.T) {
 	r, g := keeping(t, ableGuest, "", func(gu *guest, q request) { seen <- q; gu.say(running); <-gu.end })
 	g.release("2.301.0", 4*24*time.Hour)
 	r.keep(t)
-	r.until(t, "the newer runner is ready", func() bool { return r.state().Next != nil })
+	r.until(t, "the newer runner is ready", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.runners.Next != nil })
 	first, second := r.start(t, "m-1"), r.start(t, "m-2")
 	if first.RunnerVersion != "2.301.0" || second.RunnerVersion != "2.300.0" {
 		t.Fatalf("the new one goes into one VM only: %s, %s", first.RunnerVersion, second.RunnerVersion)
@@ -263,7 +263,7 @@ func TestWithoutUpdatesTheLastGoodRunnerStays(t *testing.T) {
 	r, g := keeping(t, ableGuest, "", func(gu *guest, q request) { gu.say(running); <-gu.end })
 	g.release("2.301.0", 4*24*time.Hour)
 	r.keep(t)
-	r.until(t, "ready", func() bool { return r.state().Next != nil })
+	r.until(t, "ready", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.runners.Next != nil })
 	r.works(t, r.startDone(t, "m-1"), "succeeded")
 	r.until(t, "good", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.runners.Good != nil })
 	if err := r.Configure(runner.Setup{Limit: 1, CPUs: 2, MemoryMB: 1, Targets: []string{"o/r"}}); err != nil {
