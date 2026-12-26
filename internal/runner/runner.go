@@ -166,6 +166,14 @@ type StorageChecker interface {
 	Storage() error
 }
 
+// BlockChecker is a Backend whose network block can be lost, and come back, after it
+// was proven. It starts nothing meanwhile.
+type BlockChecker interface {
+	// Blocked reports why the block is not in place now, or nil. It is called
+	// often, so it must be quick.
+	Blocked(ctx context.Context) error
+}
+
 // Instance is one started runner. It must survive the end of the service's own
 // process, so that restarts and updates do not interrupt jobs.
 type Instance interface {

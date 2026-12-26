@@ -167,6 +167,9 @@ func (b *Backend) Storage() error {
 	return nil
 }
 
+// Blocked implements runner.BlockChecker.
+func (b *Backend) Blocked(ctx context.Context) error { return b.o.Net.Ready(ctx) }
+
 func (b *Backend) Ready(ctx context.Context) error {
 	if err := kvm.Check(); err != nil {
 		return err

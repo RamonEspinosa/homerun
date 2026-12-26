@@ -666,6 +666,11 @@ func (s *service) status() Status {
 		s.endings = s.d.Endings()
 		st.Hints = append(slices.Clone(st.Hints), s.d.Hints()...)
 	}
+	if b, ok := s.backend.(runner.BlockChecker); ok && st.JobsOff == "" && s.d != nil {
+		if err := b.Blocked(context.Background()); err != nil {
+			st.JobsOff = fmt.Sprintf("%v: %v", runner.ErrGateClosed, err)
+		}
+	}
 	st.Endings = dispatch.RecentEndings(s.endings)
 	if s.api != nil {
 		st.TokenExpires = s.api.TokenExpires()
