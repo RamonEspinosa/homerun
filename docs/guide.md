@@ -6,7 +6,7 @@ The [README](../README.md) says what `homerun` is for and has the commands of th
 
 ## What it costs
 
-The program is free. You need a machine, and some time once: most of it is the build of the [VM image](#the-vm-image). After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
+The program is free. You need a machine, and some time once: on ARM, most of it is the build of the [VM image](#the-vm-image). After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
 
 ## What is protected, and what is not
 
@@ -50,7 +50,7 @@ Caches make later runs faster. How your machine compares with GitHub's depends o
 | Docker job on a Raspberry Pi with a USB drive; 222 s at GitHub | 471 s | 388 to 430 s |
 | The same job on the Pi's SD card | 874 to 1032 s | 586 and 626 s |
 
-The build of the VM image took 25 minutes on the laptop, and takes up to an hour on a Raspberry Pi.
+The build of the VM image takes up to an hour on a Raspberry Pi. On Intel and AMD you need none; there it took 25 minutes on the laptop.
 
 ## Set up
 
@@ -70,7 +70,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 **2. Get the program.** `./install` downloads what it needs and builds the source. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
 
-**3. Build the VM image**, from which every job starts, once. None is published to download. The build needs 7 GB of free disk. You should see `THE IMAGE PASSED` at the end.
+**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk. You should see `THE IMAGE PASSED` at the end.
 
 **On Ubuntu, the `sysctl` line switches off a protection:** normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
 
@@ -187,9 +187,9 @@ Two sizes were tried with 92 real jobs of one repo on the x86 laptop, and all pa
 
 ### The VM image
 
-**You build it once.** The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
+**You get it once:** on Intel and AMD, `homerun setup` downloads it, and on ARM you build it. The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
 
-**A new image about once a year is a good idea,** though jobs run without it. The other tools in it stay as old as the build: Ubuntu's packages, Docker, Node, `git`. Known holes in them stay open while jobs run. In the folder you cloned:
+**A new image about once a year is a good idea,** though jobs run without it. The other tools in it stay as old as the build: Ubuntu's packages, Docker, Node, `git`. Known holes in them stay open while jobs run. If a newer image is published, a machine takes it by itself, like a new version of the program; nobody promises when there is one. To build one yourself, in the folder you cloned:
 
 ```sh
 git pull --ff-only && image/build.sh && image/test/run.sh && homerun setup

@@ -63,7 +63,7 @@ No firewall rule of `homerun` survives a restart by itself.
 
 ## Build the image faster
 
-The build of [step 3](../README.md#quick-start) uses 3 CPUs and 2.5 GB of memory. With more, it is faster:
+On Intel and AMD you need no build: `homerun setup` downloads the image. The build of [step 3](../README.md#quick-start) uses 3 CPUs and 2.5 GB of memory. With more, it is faster:
 
 ```sh
 BUILD_CPUS=$(nproc) BUILD_MEMORY=4096 image/build.sh && image/test/run.sh

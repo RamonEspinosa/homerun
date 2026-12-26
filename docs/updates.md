@@ -1,6 +1,6 @@
 # Updates and recovery
 
-On Linux, a machine keeps `homerun` current by itself, and also the VM image, **if one is published. None is now**, and that is fine: GitHub's runner, the only part that must stay current, [comes from GitHub instead](runner-updates.md), and `homerun status` warns if that does not work. A machine takes only what is on a list that the owner of this project, its maintainer, has [signed](signing.md).
+On Linux, a machine keeps `homerun` current by itself, and also the VM image, if a newer one is published for it: there are images for Intel and AMD, none for ARM, and no schedule. GitHub's runner, the only part that must stay current, [comes from GitHub instead](runner-updates.md), and `homerun status` warns if that does not work. A machine takes only what is on a list that the owner of this project, its maintainer, has [signed](signing.md).
 
 **Turn it off** with `homerun config updates off`. `homerun update` does the same by hand at any time.
 

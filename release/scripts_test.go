@@ -292,9 +292,13 @@ func TestInstallNamesTheProgramsVersion(t *testing.T) {
 	}
 }
 
-// A newcomer has no VM image yet, and setup fails without one.
+// A newcomer has no VM image yet. Setup downloads the one for x86_64, and fails without
+// one on other machines.
 func TestInstallNamesTheNextStep(t *testing.T) {
 	r := clone(t)
+	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo x86_64 ;; *) echo Linux ;; esac\n", 0o755)
+	r.want(r.must("./install"), "Now run:")
+	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo aarch64 ;; *) echo Linux ;; esac\n", 0o755)
 	const first, last = `step 3 of "Quick start" in README.md`, "Now run:"
 	if out := r.must("./install"); !strings.Contains(out, first) || strings.Contains(out, last) {
 		t.Error(out)

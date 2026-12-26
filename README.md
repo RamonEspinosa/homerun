@@ -41,7 +41,7 @@ For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
    ./install
    ```
 
-3. Build the VM image, once (25 minutes to an hour). On Ubuntu, first run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)).
+3. On Intel and AMD, go to step 4: it downloads the VM image, about 500 MB. On ARM, build the image, once (up to an hour). On Ubuntu, first run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)).
 
    ```sh
    image/build.sh && image/test/run.sh
@@ -68,7 +68,7 @@ Android, Windows, deploying at home: [what works and what doesn't](docs/guide.md
 ## Safety
 
 - Jobs are kept from your files and home network, with [known gaps](docs/network-block.md#what-it-does-not-prevent). A serious bug in Linux or Firecracker could let one out.
-- The `sysctl` line in step 3 turns off an Ubuntu protection against kernel attacks until a restart.
+- The `sysctl` line in step 3, only for building the image yourself, turns off an Ubuntu protection against kernel attacks until a restart.
 - `homerun` installs its own signed updates. Trust its maintainer, or [turn them off](docs/guide.md#updates).
 
 ## State
