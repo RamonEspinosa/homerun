@@ -115,10 +115,13 @@ type Backend struct {
 	fetch       func(context.Context, ghrunner.Release, string) error // Release.Fetch, but for tests
 	keeping     sync.Once                                             // starts keepRunners
 	pokeRunners chan struct{}                                         // wakes it
+	lacking     string                                                // why there is no first runner, as last logged; used by it alone
 	jitter      time.Duration                                         // used by it alone, as is the next
 	makeAfter   time.Time                                             // no try to get a runner before this
 	runnersMu   sync.Mutex                                            // held while what is known about runners changes; taken before mu
 	runners     ghrunner.State                                        // what is known
+	firstAfter  time.Time                                             // no try to get a first runner before this, because of the next
+	firstErr    error                                                 // used with the store's lock held, as is the one before
 	unable      map[string]bool                                       // by image version: it takes no other runner than its own
 	trials      map[string]*trial                                     // by the runner's name
 	holder      *vm                                                   // that has runners.Next, or is about to

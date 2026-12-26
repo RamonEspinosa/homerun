@@ -4,16 +4,15 @@
     mise exec -- python3 -I image/notices.py
 
 Ubuntu's packages bring theirs along. These do not, or not all: Docker's packages,
-`gh`, `yq` and GitHub's runner. The programs themselves say what is in them, so this
-downloads the ones that versions.env pins, asks them, and gets each part's licence
-from the part itself. It needs the internet, Go and dpkg-deb, and writes
+`gh` and `yq`. The programs themselves say what is in them, so this downloads the ones
+that versions.env pins, asks them, and gets each part's licence from the part itself.
+GitHub's runner is not in the image that is published, so it is not in the list. It needs the internet, Go and dpkg-deb, and writes
 
     image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt   for the image
     image/go-sources.txt    parts whose licence asks for the source, with checksums
 
 Run it after a change of versions.env. A test and the build compare the versions.
 """
-import base64
 import glob
 import hashlib
 import json
@@ -21,7 +20,6 @@ import os
 import re
 import subprocess
 import sys
-import tarfile
 import tempfile
 import zipfile
 
@@ -33,9 +31,7 @@ OUT = os.path.join(HERE, "rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt")
 GO_SOURCES = os.path.join(HERE, "go-sources.txt")
 ARCH = "amd64"  # the only kind of machine that an image is published for
 # What the list depends on. The build of the image compares these, too.
-VERSIONS = ("RUNNER_VERSION", "DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION")
-# Packages of the runner whose notices only mention such a licence, looked at one by one.
-ONLY_MENTIONS = ("Microsoft.AspNetCore.WebUtilities", "Microsoft.Net.Http.Headers", "Microsoft.VisualStudio.Validation")
+VERSIONS = ("DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION")
 LICENCE = re.compile(r"(^|[-_.])(licen[cs]es?|copying|copyright|notices?|patents)([-_.]|$)|^thirdpartynotices", re.I)
 CODE = re.compile(r"\.(go|js|ts|py|json|ya?ml|sh|html|proto|tmpl|gotmpl|s|c|h)$", re.I)
 # These ask whoever passes on the program to offer the source, too.
@@ -119,77 +115,6 @@ def go_modules(modules, notices):
     return without, sources
 
 
-# --- GitHub's runner ---------------------------------------------------------------
-
-# Packages that name neither a licence file nor the commit they were made from.
-OLD_PACKAGES = {"Minimatch/2.0.0": "SLaks/Minimatch/master", "YamlDotNet.Signed/5.3.0": "aaubry/YamlDotNet/v5.3.0"}
-
-
-def repo_licence(package, spec):
-    """The licence in the repo that a package was made from, at that commit."""
-    m = re.search(r'<repository [^>]*url="(?:https|git)://github\.com/([^"]+?)(?:\.git)?"[^>]* commit="([0-9a-f]{40})"', spec)
-    at = OLD_PACKAGES.get(package) or m and f"{m[1]}/{m[2]}"
-    if not at:
-        die(f"{package} names no licence; look for it and add it to OLD_PACKAGES")
-    names = "LICENSE.txt", "LICENSE", "LICENSE.TXT", "LICENSE.md", "License.txt"
-    return fetch_any(f"https://raw.githubusercontent.com/{at}/{name}" for name in names) or die(f"no licence found in {at} for {package}")
-
-
-def runner(root, v, notices):
-    """Compares its files with those of the NuGet packages that its lists name."""
-    have, packages = {}, set()
-    for path in glob.glob(root + "/bin/*"):
-        if os.path.isfile(path):
-            with open(path, "rb") as f:
-                have[hashlib.sha256(f.read()).hexdigest()] = os.path.basename(path)
-    for path in glob.glob(root + "/bin/*.deps.json"):
-        with open(path) as f:
-            packages |= {k for k, p in json.load(f)["libraries"].items() if p["type"] != "project"}
-    # The runner's own files, and scripts, are GitHub's; the image has that licence.
-    missing = {n for n in have.values() if n.endswith((".dll", ".so")) and not re.match(r"(Runner\..*|Sdk)\.dll$", n)} | {"createdump"}
-    for package in sorted(packages):
-        name, version = package.lower().replace("runtimepack.", "").split("/")
-        with tempfile.TemporaryFile() as f:
-            f.write(fetch(f"https://api.nuget.org/v3-flatcontainer/{name}/{version}/{name}.{version}.nupkg"))
-            z = zipfile.ZipFile(f)
-            mine = {have.get(hashlib.sha256(z.read(n)).hexdigest()) for n in z.namelist()} - {None}
-            if not mine & missing:
-                continue  # only named: .NET itself brings a newer one
-            missing -= mine
-            spec = next(z.read(n).decode("utf-8-sig") for n in z.namelist() if n.endswith(".nuspec") and "/" not in n)
-            licence = re.search(r'<license type="file">([^<]+)', spec)
-            files = [n for n in z.namelist() if "/" not in n and wanted(n)]
-            if licence and licence[1] not in files:
-                files.append(licence[1])
-            for n in files:
-                notices.add(package, z.read(n))
-            if not any(re.search("licen|eula", n, re.I) for n in files):
-                notices.add(package, repo_licence(package, spec))
-    for node in glob.glob(root + "/externals/*"):
-        if not os.path.exists(node + "/LICENSE"):
-            die(f"{os.path.basename(node)} in the runner has no licence")
-    if missing:
-        die("no known package has these files of the runner: " + ", ".join(sorted(missing)))
-    # hashFiles is one file that was made of npm packages.
-    lock = json.loads(fetch(f"https://raw.githubusercontent.com/actions/runner/v{v['RUNNER_VERSION']}/src/Misc/expressionFunc/hashFiles/package-lock.json"))
-    for path, p in sorted(lock["packages"].items()):
-        if not path or p.get("dev"):
-            continue
-        part = f"{path.split('node_modules/')[-1]} {p['version']} (npm)"
-        with tempfile.TemporaryFile() as f:
-            raw = fetch(p["resolved"])
-            if hashlib.sha512(raw).digest() != base64.b64decode(p["integrity"].removeprefix("sha512-")):
-                die("checksum mismatch: " + p["resolved"])
-            f.write(raw)
-            f.seek(0)
-            with tarfile.open(fileobj=f) as t:
-                files = [m for m in t if m.isfile() and wanted(m.name.split("/", 1)[1])]
-                for m in files:
-                    notices.add(part, t.extractfile(m).read())
-        if not files:
-            die(f"{part} has no licence file")
-
-
 # --- All of it --------------------------------------------------------------------
 
 def docker_packages(v, work):
@@ -226,14 +151,11 @@ def main():
         print("getting the programs", file=sys.stderr)
         docker_packages(v, work)
         github = "https://github.com"
-        for name, url in (
-                ("runner", f"{github}/actions/runner/releases/download/v{v['RUNNER_VERSION']}/actions-runner-linux-x64-{v['RUNNER_VERSION']}.tar.gz"),
-                ("gh", f"{github}/cli/cli/releases/download/v{v['GH_VERSION']}/gh_{v['GH_VERSION']}_linux_{ARCH}.tar.gz")):
-            archive = os.path.join(work, name + ".tar.gz")
-            with open(archive, "wb") as f:
-                f.write(fetch(url, v[f"{name.upper()}_SHA256_{ARCH}"]))
-            os.mkdir(os.path.join(work, name))
-            subprocess.run(["tar", "-xzf", archive, "-C", os.path.join(work, name), "--no-same-owner"], check=True)
+        archive = os.path.join(work, "gh.tar.gz")
+        with open(archive, "wb") as f:
+            f.write(fetch(f"{github}/cli/cli/releases/download/v{v['GH_VERSION']}/gh_{v['GH_VERSION']}_linux_{ARCH}.tar.gz", v["GH_SHA256_" + ARCH]))
+        os.mkdir(os.path.join(work, "gh"))
+        subprocess.run(["tar", "-xzf", archive, "-C", os.path.join(work, "gh"), "--no-same-owner"], check=True)
         with open(os.path.join(work, "yq"), "wb") as f:
             f.write(fetch(f"{github}/mikefarah/yq/releases/download/v{v['YQ_VERSION']}/yq_linux_{ARCH}", v["YQ_SHA256_" + ARCH]))
 
@@ -245,7 +167,7 @@ def main():
             "Docker Engine": f"moby/moby/docker-v{number('DOCKER_CE_VERSION')}", "Docker CLI": f"docker/cli/v{number('DOCKER_CE_VERSION')}",
             "containerd": f"containerd/containerd/v{number('CONTAINERD_VERSION')}", "runc": f"opencontainers/runc/v{runc}",
             "Docker Buildx": f"docker/buildx/v{number('BUILDX_VERSION')}", "Docker Compose": f"docker/compose/v{number('COMPOSE_VERSION')}",
-            "gh": f"cli/cli/v{v['GH_VERSION']}", "yq": f"mikefarah/yq/v{v['YQ_VERSION']}", "GitHub Actions Runner": f"actions/runner/v{v['RUNNER_VERSION']}"}
+            "gh": f"cli/cli/v{v['GH_VERSION']}", "yq": f"mikefarah/yq/v{v['YQ_VERSION']}"}
         for name, at in mains.items():
             repo, tag = at.rsplit("/", 1)
             for file in ("LICENSE", "NOTICE"):
@@ -266,18 +188,17 @@ def main():
         without, sources = go_modules(sorted({m for all in found.values() for m in all}), notices)
         if without:
             die("no licence found in " + ", ".join(without))
-        print("getting the parts of GitHub's runner", file=sys.stderr)
-        runner(work + "/runner", v, notices)
 
     known = {" ".join(s.split()[:2]) for s in sources}
     for text, parts in notices.texts.items():
         for part in parts:
-            if ASKS_FOR_SOURCE.search(text) and part not in known and part.split("/")[0] not in ONLY_MENTIONS:
+            if ASKS_FOR_SOURCE.search(text) and part not in known:
                 die(f"the licence of {part} may ask for its source: read it, then handle it here")
 
     line, thin = "=" * 80 + "\n", "-" * 80 + "\n"
     with open(OUT, "w") as f:
-        f.write("Programs in this image contain parts of the projects below, each under its own\nlicence. image/notices.py made this list from the programs for x86_64:\n\n")
+        f.write("Programs in this image contain parts of the projects below, each under its own\nlicence. image/notices.py made this list from the programs for x86_64.\n"
+                "GitHub's runner is not in the published image, so its parts are not in this list.\n\n")
         for name in VERSIONS:
             f.write(f"{name}={v[name]}\n")
         for text, parts in notices.texts.items():

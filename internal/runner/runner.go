@@ -129,6 +129,14 @@ type PoolChecker interface {
 	Held(pool string) int
 }
 
+// Preparer is a Backend that can lack something which it gets by itself, once the
+// network block is proven, and without which no job may start.
+type Preparer interface {
+	// Prepare gets it, which can take minutes, or says why that failed. It returns at
+	// once if nothing is missing.
+	Prepare(ctx context.Context) error
+}
+
 // StorageChecker is a Backend whose environments may be on a drive that can go
 // missing.
 type StorageChecker interface {
@@ -232,6 +240,10 @@ type Proof struct {
 // and delay, and only while GitHub has not reported a job for the runner.
 var ErrRefused = errors.New("GitHub refuses the runner as too old, so jobs cannot start")
 
+// ErrUnprepared is wrapped when the reason not to run jobs is that Preparer failed. The
+// network block works then.
+var ErrUnprepared = errors.New("GitHub's runner is not here yet")
+
 // ErrGateClosed is wrapped by every reason not to run jobs.
 var ErrGateClosed = errors.New("jobs are off")
 
@@ -241,7 +253,8 @@ var ErrExposed = errors.New("the network block does not work")
 
 // Gate is the hard condition for running real jobs. It returns nil only when a
 // real environment was started and every forbidden address was tried from inside
-// and not reached. Anything missing or uncertain keeps it closed.
+// and not reached, and the backend has all that a job needs. Anything missing or
+// uncertain keeps it closed.
 func Gate(ctx context.Context, b Backend) error {
 	if b == nil {
 		return fmt.Errorf("%w: there is nothing to isolate them with", ErrGateClosed)
@@ -255,6 +268,11 @@ func Gate(ctx context.Context, b Backend) error {
 	}
 	if err := p.Check(); err != nil {
 		return fmt.Errorf("%w: %w", ErrGateClosed, err)
+	}
+	if b, ok := b.(Preparer); ok {
+		if err := b.Prepare(ctx); err != nil {
+			return fmt.Errorf("%w: %w: %w", ErrGateClosed, ErrUnprepared, err)
+		}
 	}
 	return nil
 }

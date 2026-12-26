@@ -20,6 +20,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/credential"
 	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
+	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/runner"
 	"github.com/RamonEspinosa/homerun/internal/secret"
 	"github.com/RamonEspinosa/homerun/internal/service"
@@ -460,7 +461,10 @@ from GitHub. No job runs unless a job is kept away from the home network.`,
 			if err != nil {
 				return err
 			}
-			return checkVM(cmd.Context(), p, u, s, testRepos...)
+			if err := checkVM(cmd.Context(), p, u, s, testRepos...); !errors.Is(err, errNoRunner) {
+				return err
+			}
+			return nil // the network block works, so it stays, and the service tries again
 		},
 	}, &testRepos)
 	cmd.Flags().BoolVar(&vmOnly, "vm-only", false, "") // for setup, which has checked GitHub before
@@ -494,15 +498,35 @@ func check(ctx context.Context, p config.Paths, u *ui, testRepos ...string) erro
 	return failed
 }
 
+// errNoRunner means that all works, but GitHub's runner could not be had for an image
+// without one.
+var errNoRunner = errors.New("GitHub's runner is not here yet")
+
+// lacksRunner reports whether no job can start for that reason.
+func lacksRunner(p config.Paths) bool {
+	m, err := image.Peek(image.Dir(p))
+	return err == nil && m.Runner != nil && ghrunner.Open(ghrunner.Dir(p)).Read().Good == nil
+}
+
 // checkVM is the part of check that needs a VM and not GitHub's API.
 func checkVM(ctx context.Context, p config.Paths, u *ui, s config.Settings, testRepos ...string) error {
 	b := backend.New(backend.Options{Paths: p, Log: slog.New(slog.DiscardHandler), Notice: u.notice, TestRepos: testRepos})
 	defer b.Close()
-	if err := runner.Gate(ctx, b); err != nil {
-		u.fail("Isolation", "%v", err)
+	lacks := lacksRunner(p)
+	if lacks {
+		u.say("GitHub's runner is not in the VM image, so this gets it from GitHub, about 140 MB, and tries it.")
+	}
+	late := runner.Gate(ctx, b)
+	if late != nil && !errors.Is(late, runner.ErrUnprepared) {
+		u.fail("Isolation", "%v", late)
 		return errSilent
 	}
 	u.ok("Isolation", "%s: jobs cannot reach this machine or the home network", b.Name())
+	if late != nil {
+		u.fail("Runner", "%v. The service tries again by itself, and starts no job before", late)
+	} else if r := ghrunner.Open(ghrunner.Dir(p)).Read().Good; lacks && r != nil {
+		u.ok("Runner", "GitHub's runner %s is here, was checked, and starts in a VM", r.Version)
+	}
 	if err := backend.Room(p); err != nil {
 		u.fail("Disk", "no job can start: %v", err)
 		return errSilent
@@ -515,6 +539,9 @@ func checkVM(ctx context.Context, p config.Paths, u *ui, s config.Settings, test
 			return errSilent
 		}
 		u.ok("Test job", "a VM of a job's size reached the internet, built an image and ran a container")
+	}
+	if late != nil {
+		return errNoRunner
 	}
 	return nil
 }

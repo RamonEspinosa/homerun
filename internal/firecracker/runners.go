@@ -40,10 +40,13 @@ type runnerTimes struct {
 	Leave   time.Duration // how long a version that did not work is left alone
 	Report  time.Duration // from a runner's end until it counts as having had no job
 	Make    time.Duration // for making a disk on a slow machine
+	First   time.Duration // the longest for the first runner: the service waits for it
+	Again   time.Duration // between tries to get the first one, unless what came was wrong
 }
 
 var defaultRunnerTimes = runnerTimes{Step: 10 * time.Second, Every: 12 * time.Hour, Retry: time.Hour, Hurry: 10 * time.Minute,
-	Settle: 3 * 24 * time.Hour, Patient: 24 * time.Hour, Leave: ghrunner.Rest, Report: time.Minute, Make: time.Hour}
+	Settle: 3 * 24 * time.Hour, Patient: 24 * time.Hour, Leave: ghrunner.Rest, Report: time.Minute, Make: time.Hour,
+	First: 40 * time.Minute, Again: 5 * time.Minute}
 
 // trial is a runner that GitHub was asked for, until it is gone.
 type trial struct {
@@ -53,7 +56,7 @@ type trial struct {
 	refused bool // it said that GitHub turned it away as too old
 }
 
-// ownRunner is the version of the runner in the image.
+// ownRunner is the version of the runner in the image, or "" for an image without one.
 func ownRunner(f Files) string { return f.Image.RunnerVersion }
 
 // pick chooses the runner for a new job VM, or for a waiting one that is looked at
@@ -288,7 +291,8 @@ const noJobYet = "no job has passed with it yet. It gets jobs in turns with the 
 
 func (b *Backend) stepRunners(since *time.Time) {
 	b.mu.Lock()
-	on := b.setup != nil && b.setup.KeepRunner && b.proven
+	on := b.setup != nil && b.proven
+	keep := on && b.setup.KeepRunner
 	st := b.runners
 	b.mu.Unlock()
 	if !on {
@@ -297,6 +301,21 @@ func (b *Backend) stepRunners(since *time.Time) {
 	files, err := b.o.Files()
 	if err != nil {
 		return // no job can start either, and status says why
+	}
+	if files.Image.Runner != nil && st.Good == nil {
+		// It was damaged or withdrawn, or setup has just installed such an image. This is
+		// no update, so it does not matter whether those are on.
+		if err := b.Prepare(b.ctx); err != nil && b.ctx.Err() == nil && err.Error() != b.lacking {
+			b.o.Log.Error("no job can start without GitHub's runner", "reason", err)
+			b.lacking = err.Error()
+		} else if err == nil {
+			b.lacking = ""
+			b.wake()
+		}
+		return
+	}
+	if !keep {
+		return
 	}
 	b.mu.Lock()
 	unable, known := b.unable[files.Image.ImageVersion]
@@ -348,7 +367,7 @@ func (b *Backend) stepRunners(since *time.Time) {
 		*since = time.Now()
 	}
 	patient := !hurry && time.Since(*since) <= b.runnerTimes.Patient
-	ctx, done, why := b.makeTime(patient)
+	ctx, done, why := b.makeTime(patient, false)
 	b.behind(st, why)
 	if why != "" {
 		return
@@ -439,8 +458,12 @@ func (b *Backend) goneRunner(n ghrunner.Release) string {
 	b.mu.Lock()
 	st := b.runners
 	b.mu.Unlock()
+	first := ""
+	if f, err := b.o.Files(); err == nil && f.Image.Runner != nil {
+		first = f.Image.Runner.Version // nothing else is there to take its place
+	}
 	for _, r := range []*ghrunner.Runner{st.Next, st.Good} {
-		if r == nil || r.Version == st.Withdrawn || !ghrunner.Newer(r.Version, n.Version) {
+		if r == nil || r.Version == first || r.Version == st.Withdrawn || !ghrunner.Newer(r.Version, n.Version) {
 			continue
 		}
 		gone, err := b.withdrawn(b.ctx, r.Version)
@@ -457,8 +480,8 @@ func (b *Backend) goneRunner(n ghrunner.Release) string {
 // makeTime says why a runner cannot be made now, or "" and a context for it. Jobs come
 // first: while patient, it waits until none runs, and one that then needs the memory
 // ends the context. A waiting VM gives way, or its memory could be missing for ever. No
-// new one is started before done.
-func (b *Backend) makeTime(patient bool) (ctx context.Context, done func(), why string) {
+// new one is started before done. first is for a runner without which no job can start.
+func (b *Backend) makeTime(patient, first bool) (ctx context.Context, done func(), why string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, v := range b.vms {
@@ -469,7 +492,7 @@ func (b *Backend) makeTime(patient bool) (ctx context.Context, done func(), why 
 	if b.booting != nil {
 		return nil, nil, "a VM starts"
 	}
-	if time.Now().Before(b.makeAfter) {
+	if !first && time.Now().Before(b.makeAfter) {
 		return nil, nil, "the last try failed" // Problem says why
 	}
 	if v := b.waiting; v != nil && b.memoryFor(checkMemoryMB) != "" {
@@ -483,7 +506,10 @@ func (b *Backend) makeTime(patient bool) (ctx context.Context, done func(), why 
 		return nil, nil, why
 	}
 	ctx, cancel := context.WithCancel(b.ctx)
-	b.making, b.abort = true, cancel
+	b.making = true
+	if !first { // turning updates off does not end that one
+		b.abort = cancel
+	}
 	if patient {
 		b.stopMaking = cancel
 	}
@@ -494,6 +520,82 @@ func (b *Backend) makeTime(patient bool) (ctx context.Context, done func(), why 
 		b.mu.Unlock()
 		b.wake()
 	}, ""
+}
+
+// errNoRunner keeps a job from a VM that has no runner for it.
+var errNoRunner = fmt.Errorf("%w, so no job can start", runner.ErrUnprepared)
+
+// Prepare implements runner.Preparer: an image without a runner needs one that was
+// tried in a VM of ours. The image says which, and what its checksum is.
+func (b *Backend) Prepare(ctx context.Context) error {
+	files, err := b.o.Files()
+	if err != nil || files.Image.Runner == nil {
+		return err
+	}
+	if b.o.Runners == nil {
+		return errors.New("there is no place to keep it")
+	}
+	n, err := ghrunner.First(*files.Image.Runner)
+	if err != nil {
+		return err
+	}
+	unlock, err := b.o.Runners.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	st := b.o.Runners.Read() // another process may have got it
+	b.mu.Lock()
+	b.runners = st
+	proven := b.proven
+	b.mu.Unlock()
+	if st.Good != nil && b.o.Runners.Usable(st.Good) == nil {
+		return nil
+	}
+	if !proven {
+		return errors.New("the network block was not checked, so it is not tried")
+	}
+	if time.Now().Before(b.firstAfter) {
+		return b.firstErr
+	}
+	work, done, why := b.makeTime(false, true)
+	if why != "" {
+		return errors.New("it cannot be tried in a VM now: " + why)
+	}
+	defer done()
+	work, cancel := context.WithTimeout(work, b.runnerTimes.First)
+	defer cancel()
+	defer context.AfterFunc(ctx, cancel)()
+	b.o.Log.Info("getting GitHub's runner, which the VM image does not contain", "version", n.Version)
+	r, err := b.makeRunner(work, n)
+	if errors.Is(err, ghrunner.ErrGone) {
+		// As with each newer one, GitHub's word has to do for the checksum.
+		b.o.Log.Warn("GitHub does not have the runner that the VM image names, so the newest is used", "version", n.Version)
+		if n, err = b.latest(work); err == nil {
+			r, err = b.makeRunner(work, n)
+		}
+	}
+	if err != nil {
+		if ctx.Err() != nil || b.ctx.Err() != nil {
+			return err
+		}
+		wait := b.runnerTimes.Again
+		if unfit := new(unfitError); errors.Is(err, ghrunner.ErrWrong) || errors.As(err, &unfit) {
+			wait = b.runnerTimes.Retry // the same would come again
+		}
+		b.firstAfter, b.firstErr = time.Now().Add(wait), err
+		b.changeRunners(func(s *ghrunner.State) { s.Problem = err.Error() })
+		return err
+	}
+	b.changeRunners(func(s *ghrunner.State) {
+		s.Good, s.Problem = &r, ""
+		if s.Next != nil && s.Next.Version == r.Version {
+			s.Next = nil
+		}
+		delete(s.Bad, r.Version)
+	})
+	b.o.Log.Info("GitHub's runner is here and starts in a VM", "version", r.Version)
+	return nil
 }
 
 // getRunner downloads a runner, makes its disk and tries it, each in a VM of its own.
@@ -512,7 +614,9 @@ func (b *Backend) getRunner(ctx context.Context, n ghrunner.Release) {
 	case errors.As(err, &unfit):
 		b.dismiss(n.Version, err.Error())
 	case err != nil:
+		b.mu.Lock()
 		b.makeAfter = time.Now().Add(b.runnerTimes.Retry)
+		b.mu.Unlock()
 		b.o.Log.Warn("could not get GitHub's newer runner", "version", n.Version, "error", err)
 		b.changeRunners(func(s *ghrunner.State) { s.Problem = err.Error() })
 	default:

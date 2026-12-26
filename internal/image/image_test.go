@@ -38,12 +38,21 @@ func TestOpen(t *testing.T) {
 	if _, err := Open(dir); err == nil || !strings.Contains(err.Error(), "damaged") {
 		t.Errorf("changed file: %v", err)
 	}
+	pin := Runner{Version: "2.1.0", File: File{1, strings.Repeat("0", 64)}}
+	if img, err := Open(folder(t, func(m *Manifest) { m.Contract, m.Runner = 2, &pin })); err != nil || *img.Runner != pin {
+		t.Error(img, err)
+	}
 	for want, change := range map[string]func(*Manifest){
-		"contract":    func(m *Manifest) { m.Contract = 2 },
-		"is for":      func(m *Manifest) { m.Arch = "vax" },
-		"no checksum": func(m *Manifest) { delete(m.Files, "vmlinux") },
-		"bytes":       func(m *Manifest) { m.Files["vmlinux"] = File{1, m.Files["vmlinux"].SHA256} },
-		"boot_args":   func(m *Manifest) { m.BootArgs = "" },
+		"contract": func(m *Manifest) { m.Contract = Contract + 1 },
+		// An image has a runner inside, or names the one that it needs.
+		"does not say":    func(m *Manifest) { m.Contract = 2 },
+		"does not say ":   func(m *Manifest) { m.Runner = &pin },
+		"whether":         func(m *Manifest) { m.Contract, m.Runner, m.RunnerVersion = 2, &pin, "2.1.0" },
+		"no checksum of ": func(m *Manifest) { m.Contract, m.Runner = 2, &Runner{Version: "2.1.0", File: File{Size: 1}} },
+		"is for":          func(m *Manifest) { m.Arch = "vax" },
+		"no checksum":     func(m *Manifest) { delete(m.Files, "vmlinux") },
+		"bytes":           func(m *Manifest) { m.Files["vmlinux"] = File{1, m.Files["vmlinux"].SHA256} },
+		"boot_args":       func(m *Manifest) { m.BootArgs = "" },
 	} {
 		if _, err := Open(folder(t, change)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("want %q, got %v", want, err)

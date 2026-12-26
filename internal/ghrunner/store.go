@@ -1,12 +1,14 @@
 package ghrunner
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
@@ -22,7 +24,8 @@ type Runner struct {
 
 // State is what is known, in a file that the service writes and `status` reads.
 type State struct {
-	// Good is one with which a job has passed. Next works in a VM of ours, and still has
+	// Good is one with which a job has passed, or the first one of an image without a
+	// runner, which was tried in a VM of ours. Next works in a VM of ours, and still has
 	// to show that. Good stays until then.
 	Good *Runner `json:"good,omitempty"`
 	Next *Runner `json:"next,omitempty"`
@@ -138,7 +141,7 @@ func (s *Store) Temp(name string) (string, error) {
 func (s *Store) Usable(r *Runner) error { return image.Check(s.Path(r.Version), r.Disk) }
 
 // Best is the version that jobs get, given the image's own, and its disk; nil means the
-// one in the image.
+// one in the image. If that is "", there is none, and jobs have to wait.
 func (st State) Best(own string) (string, *Runner) {
 	if st.Good != nil && Newer(st.Good.Version, own) {
 		return st.Good.Version, st.Good
@@ -153,7 +156,7 @@ func Uninstall(dir string) error {
 		return nil
 	}
 	for _, e := range entries {
-		if e.Name() == "state.json" || e.Name() == ArchiveFile || versionRE.MatchString(e.Name()) {
+		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || versionRE.MatchString(e.Name()) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
@@ -163,3 +166,32 @@ func Uninstall(dir string) error {
 
 // ArchiveFile is the name of the download in Temp.
 const ArchiveFile = "download.tar.gz"
+
+const lockFile = "lock"
+
+// Lock waits until no other process gets a runner for this store: `setup` and the
+// service may both miss the first one.
+func (s *Store) Lock(ctx context.Context) (unlock func(), err error) {
+	path, err := s.Temp(lockFile)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			return func() { f.Close() }, nil
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EINTR) {
+			return nil, errors.Join(err, f.Close())
+		}
+		select {
+		case <-ctx.Done():
+			return nil, errors.Join(ctx.Err(), f.Close())
+		case <-time.After(200 * time.Millisecond):
+		}
+	}
+}

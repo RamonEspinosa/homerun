@@ -43,7 +43,7 @@ func machine(t *testing.T) *rig {
 		Ask: func(_ context.Context, exe string) (About, error) {
 			raw, _ := os.ReadFile(exe)
 			version := strings.TrimPrefix(string(raw), app.Name+" ")
-			return About{Version: version, Contract: image.Contract, Root: r.root}, r.fail
+			return About{Version: version, Contract: image.OldestContract, Newest: image.Contract, Root: r.root}, r.fail
 		},
 	}
 	_ = os.MkdirAll(filepath.Dir(r.Exe), 0o700)
@@ -360,6 +360,42 @@ func TestImageAndProgramMustFit(t *testing.T) {
 	}
 	if p, i := r.Ready(r.state(), false); p || i {
 		t.Error("an unusable image would be installed")
+	}
+}
+
+// A machine that built its image keeps the first contract, and still gets new programs,
+// also from a program that knows only one number.
+func TestAnOlderImageDoesNotKeepAProgramAway(t *testing.T) {
+	old := image.Manifest{Contract: image.OldestContract}
+	for _, c := range []struct {
+		p    NextProgram
+		m    image.Manifest
+		want bool
+	}{
+		{NextProgram{Contract: 1, Newest: 2}, old, true},
+		{NextProgram{Contract: 1, Newest: 2}, image.Manifest{Contract: 2}, true},
+		{NextProgram{Contract: 1, Newest: 2}, image.Manifest{Contract: 3}, false},
+		{NextProgram{Contract: 1}, old, true}, // up to v0.2.0
+		{NextProgram{Contract: 1}, image.Manifest{Contract: 2}, false},
+		{NextProgram{Contract: 2, Newest: 3}, old, false},
+	} {
+		if got := c.p.takes(c.m); got != c.want {
+			t.Errorf("%d to %d, image %d: %v", c.p.Contract, c.p.Newest, c.m.Contract, got)
+		}
+	}
+	r := machine(t)
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
+	r.get()
+	if err := r.GetImage(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TakeImage(); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000)})
+	r.get()
+	if p, i := r.Ready(r.state(), false); !p || i {
+		t.Error("the program is not installed beside an older image", p, i)
 	}
 }
 

@@ -1,6 +1,6 @@
 # How GitHub's runner stays current
 
-A machine builds its VM image once. Only one thing in it goes bad: **GitHub's runner. GitHub gives no jobs to one 63 days after a newer one came out,** or sooner after a critical security update. So `homerun` replaces the runner by itself, without a new image, without `sudo`, and without its maintainer.
+A machine gets its VM image once. Only one thing for its jobs goes bad: **GitHub's runner. GitHub gives no jobs to one 63 days after a newer one came out,** or sooner after a critical security update. So `homerun` replaces the runner by itself, without a new image, without `sudo`, and without its maintainer.
 
 It does not depend on anything else: it goes on with `homerun config updates off`, when the signed list of releases has expired, when no version of `homerun` was released for years, and for a program built from source.
 
@@ -24,7 +24,7 @@ On a laptop, steps 3 and 4 took 70 seconds. A slow machine needs some minutes.
 | No internet, or GitHub does not answer | The present runner goes on. It asks again every hour. After 2 weeks without an answer, `status` warns |
 | The disk is nearly full | Nothing is downloaded, and it tries again every hour. It needs about 400 MB more than what always stays free, and 2 GB for the VM while it works |
 | A newer runner cannot be made or used, for whatever reason | After 2 weeks, `status` warns and says why |
-| GitHub withdraws a version that is in use here | No new job gets it once GitHub no longer has it. Jobs get the image's runner until the newest one is ready, which is fetched at once. If the image's is refused as too old, they wait for that at GitHub |
+| GitHub withdraws a version that is in use here | No new job gets it once GitHub no longer has it. Jobs get the image's runner, or [the first one](#the-first-runner) again, until the newest one is ready, which is fetched at once. If the image's is refused as too old, they wait for that at GitHub |
 | The service ends in the middle | What was half done is deleted, and it starts again |
 | The disk with the runner is damaged | Its checksum shows that. Jobs get the one before, or the image's, and it is fetched again |
 | GitHub refuses the runner as too old | GitHub is asked about a minute later, then every 10 minutes. The newer runner is still tried in a VM and with one job first. The other jobs wait at GitHub meanwhile |
@@ -35,9 +35,27 @@ What counts as "brought nothing": the runner did not start, was refused, took no
 - **A repo whose jobs always fail** can keep a new runner from being accepted, if no other job passes in its 3 tries. It gets 3 more each week. If GitHub refuses the old one meanwhile, that one brings nothing either, and the new one has its turn.
 - **With `dispatch polling`,** GitHub does not report every short job. One that passed without a word counts as nothing. The rule is the same, only a refusal does not make it hurry.
 
+## The first runner
+
+An image that you build has a runner inside, and jobs start with that one. **The published image has none**, because a part of the runner is not open source, and `homerun` does not pass it on. So `homerun setup` gets it from GitHub before the first job:
+
+1. The image names a version, its size and its SHA-256. All of that is in the [signed](signing.md) list of releases. A file that differs is deleted, and nothing of it is unpacked or run.
+2. Once the network block has passed its check, a VM makes a disk of it, and a second VM starts its programs: steps 3 and 4 above.
+3. Only then does the machine sign up for jobs. From here on, the runner is replaced like any other.
+
+| What can go wrong | What happens |
+|---|---|
+| No internet, or GitHub refuses the download for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then |
+| The file has another checksum, or its programs do not start | The same, but it tries again every hour |
+| Not enough memory or disk for the VM | The same, every 5 minutes |
+| GitHub does not have that version any more | The newest one is used, with the checksum that GitHub names, as for every newer runner |
+| The disk with the only runner is damaged, or GitHub withdraws a newer one | Jobs wait until the one that the image names is here again, usually some minutes |
+
+It is not an update, so `runner_updates off` does not stop it. The download needs no sign-in, and does not count toward GitHub's limit for its API.
+
 ## Trust
 
-Before, the maintainer of this project chose the runner and its checksum. Now GitHub's release page does. The archive comes over TLS from `github.com/actions/runner` and must have the SHA-256 that GitHub's API names.
+Before, the maintainer of this project chose the runner and its checksum. Now GitHub's release page does, except for [the first runner](#the-first-runner) of a published image. The archive comes over TLS from `github.com/actions/runner` and must have the SHA-256 that GitHub's API names.
 
 - **What that protects from:** a damaged or exchanged download. It does not protect from somebody who controls the `actions/runner` repo, or GitHub.
 - **What such a person could do:** read the code and secrets of each job that runs here, as in every other self-hosted runner in the world that updates itself, which is GitHub's default. GitHub can do that anyway: it sends the runner its jobs and secrets. The 3 days are there for the case that somebody else gets in and is noticed.

@@ -3,6 +3,7 @@ package ghrunner
 import (
 	"context"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -103,6 +104,36 @@ func TestOnlyACheckedArchiveOfGitHubIsTaken(t *testing.T) {
 	for v, want := range map[string]bool{"2.340.0": false, "2.341.0": true} {
 		if gone, err := Withdrawn(t.Context(), v); err != nil || gone != want {
 			t.Error(v, gone, err)
+		}
+	}
+
+	// The first runner of an image without one: the image names the checksum, and what
+	// GitHub says of it does not count.
+	reply = "<html>"
+	pin := image.Runner{Version: "2.340.0", File: image.File{Size: int64(len(content)), SHA256: sum}}
+	first, err := First(pin)
+	if err != nil || first.URL != good {
+		t.Fatal(first, err)
+	}
+	if err := first.Fetch(t.Context(), to); err != nil {
+		t.Error(err)
+	}
+	pin.SHA256 = strings.Repeat("0", 64)
+	other, _ := First(pin)
+	if err := other.Fetch(t.Context(), to); !errors.Is(err, ErrWrong) {
+		t.Errorf("a wrong checksum: %v", err)
+	}
+	if _, err := os.Stat(to); err == nil {
+		t.Error("it was left there")
+	}
+	other.URL = srv.URL + "/tags/v2.341.0"
+	if err := other.Fetch(t.Context(), to); !errors.Is(err, ErrGone) {
+		t.Errorf("not there: %v", err)
+	}
+	for _, bad := range []image.Runner{{Version: "../2.1.0", File: image.File{Size: 1, SHA256: sum}}, {Version: "2.1.0", File: image.File{Size: 1, SHA256: "x"}},
+		{Version: "2.1.0", File: image.File{SHA256: sum}}, {Version: "2.1.0", File: image.File{Size: maxArchive + 1, SHA256: sum}}} {
+		if r, err := First(bad); err == nil {
+			t.Errorf("%+v was taken: %+v", bad, r)
 		}
 	}
 	if gone, err := Withdrawn(t.Context(), "2.500.0"); err == nil || gone {

@@ -26,7 +26,7 @@ func TestSetupTellsOfADamagedBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = os.MkdirAll(from, 0o700)
-	m := image.Manifest{Contract: image.Contract, Arch: image.Arch(), ImageVersion: "one", BootArgs: "quiet", Files: map[string]image.File{}}
+	m := image.Manifest{Contract: image.OldestContract, Arch: image.Arch(), ImageVersion: "one", BootArgs: "quiet", Files: map[string]image.File{}}
 	for _, name := range []string{"vmlinux", "rootfs.img"} {
 		_ = os.WriteFile(filepath.Join(from, name), []byte(name), 0o600)
 		sum := sha256.Sum256([]byte(name))

@@ -42,6 +42,29 @@ func TestGateFailsClosed(t *testing.T) {
 	}
 }
 
+type preparer struct {
+	*fake.Backend
+	err   error
+	asked int
+}
+
+func (p *preparer) Prepare(context.Context) error { p.asked++; return p.err }
+
+func TestGateStaysClosedUntilTheBackendIsPrepared(t *testing.T) {
+	b := &preparer{Backend: fake.New(), err: errors.New("offline")}
+	if err := runner.Gate(t.Context(), b); !errors.Is(err, runner.ErrGateClosed) || !errors.Is(err, runner.ErrUnprepared) || !strings.Contains(err.Error(), "offline") {
+		t.Error(err)
+	}
+	b.err = nil
+	if err := runner.Gate(t.Context(), b); err != nil {
+		t.Error(err)
+	}
+	b.asked, b.Proof = 0, runner.Proof{}
+	if err := runner.Gate(t.Context(), b); err == nil || b.asked != 0 {
+		t.Error("it was prepared behind a block that is not proven")
+	}
+}
+
 func TestReachedCountsEvenInAnIncompleteProof(t *testing.T) {
 	p := runner.Proof{Home: []runner.Probe{{Address: "router", Reached: true}}}
 	if err := p.Check(); !errors.Is(err, runner.ErrExposed) {

@@ -93,14 +93,20 @@ doc=$t/usr/share/doc
 
 echo "installing tools"
 mkdir -p $t/opt/actions-runner $t/opt/hostedtoolcache $t/opt/qemu $doc/docker-init $t/.ci/scratch $t/.ci/root
-tar -xzf /input/runner.tar.gz -C $t/opt/actions-runner --no-same-owner
+own="ci-runners yq"
+if [ -n "$WITHOUT_RUNNER" ]; then
+  rm -r $doc/actions-runner
+else
+  own+=" actions-runner"
+  tar -xzf /input/runner.tar.gz -C $t/opt/actions-runner --no-same-owner
+fi
 mkdir $t/opt/actions-runner/_work
 tar -xJf /input/node.tar.xz -C $t/usr/local --strip-components=1 --no-same-owner \
   --exclude='*/README.md' --exclude='*/CHANGELOG.md'
 tar -xzf /input/gh.tar.gz -C $t/usr/local/bin --strip-components=2 --no-same-owner --wildcards '*/bin/gh'
 # Packages bring their licences along. These come from archives, or from the folder rootfs.
-for d in ci-runners yq actions-runner; do [ -s $doc/$d/copyright ]; done
-for v in RUNNER DOCKER_CE CONTAINERD BUILDX COMPOSE GH YQ; do
+for d in $own; do [ -s $doc/$d/copyright ]; done
+for v in DOCKER_CE CONTAINERD BUILDX COMPOSE GH YQ; do
   v=${v}_VERSION
   grep -qxF "$v=${!v}" $doc/ci-runners/THIRD-PARTY.txt || { echo "THIRD-PARTY.txt is for another $v: run image/notices.py"; exit 1; }
 done
@@ -124,7 +130,7 @@ for p in libglib2.0-0t64 libsysprof-capture-4-dev; do
   cp $t/tmp/unpacked/usr/share/doc/$p/copyright "$doc/qemu/copyright.$p"
 done
 rm -rf $t/tmp/unpacked $t/tmp/*.deb
-(cd $doc && sha256sum {ci-runners,yq,gh,node,actions-runner,qemu,docker-init}/*) > /licences.txt
+(cd $doc && for d in $own gh node qemu docker-init; do sha256sum $d/*; done) > /licences.txt
 mkdir -p $t/usr/lib/binfmt.d && emulators "$DEB_ARCH" /opt/qemu > $t/usr/lib/binfmt.d/ci-runners.conf
 in_target git lfs install --system >/dev/null
 chown -R 1001:1001 $t/opt/actions-runner $t/opt/hostedtoolcache
@@ -161,7 +167,8 @@ mkdir -p $t/var/lib/apt/lists/partial $t/var/cache/apt/archives/partial
 
 echo "unpacked size: $(du -sm $t | cut -f1) MB"
 sort -o /packages.txt /packages.txt; sort -o /sources.txt /sources.txt
-cp /packages.txt /sources.txt /licences.txt /out/
+(cd $t && find . ! -type d -printf '%P\n') | LC_ALL=C sort > /files.txt
+cp /packages.txt /sources.txt /licences.txt /files.txt /out/
 SECONDS=0
 mkfs.erofs --quiet -z zstd,level=9 -C 65536 -E ztailpacking,fragments,dedupe \
   -U 6369722d-0001-4000-8000-000000000001 /out/rootfs.img $t

@@ -120,11 +120,16 @@ func (s *Server) Replace(index, signature []byte) {
 // Image makes a small image for this machine and puts it on the server.
 func (s *Server) Image(version string, contract int, rootfs []byte) *release.Image {
 	tag := "image-" + version
-	m := map[string]any{"contract": contract, "arch": image.Arch(), "image_version": version, "runner_version": "2.1", "boot_args": "quiet",
+	m := map[string]any{"contract": contract, "arch": image.Arch(), "image_version": version, "boot_args": "quiet",
 		"kernel_version": "6", "files": map[string]image.File{
 			"vmlinux":    s.Put(tag, "vmlinux-"+image.Arch(), []byte("kernel "+version)).File,
 			"rootfs.img": s.Put(tag, "rootfs-"+image.Arch()+".img", rootfs).File,
 		}}
+	if contract == image.OldestContract {
+		m["runner_version"] = "2.1"
+	} else {
+		m["runner"] = image.Runner{Version: "2.300.0", File: image.File{Size: 7, SHA256: strings.Repeat("0", 64)}}
+	}
 	raw, _ := json.Marshal(m)
 	return &release.Image{Version: version, Tag: tag, Manifests: map[string]json.RawMessage{image.Arch(): raw}}
 }

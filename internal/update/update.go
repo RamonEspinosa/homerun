@@ -62,8 +62,12 @@ type Updater struct {
 // About is what a program says about itself, with `about`. That it can say so
 // also shows that it starts on this machine and can read the settings.
 type About struct {
-	Version  string `json:"version"`
-	Contract int    `json:"contract"` // of the VM images it can use
+	Version string `json:"version"`
+	// Contract is the oldest version of the VM contract that it can use, and Newest the
+	// newest one. Programs up to v0.2.0 know only the first field, and take a program
+	// only if that is the version of the image they have.
+	Contract int `json:"contract"`
+	Newest   int `json:"newest_contract,omitempty"`
 	// Root says why it cannot work with the parts installed for root here.
 	Root string `json:"root,omitempty"`
 }
@@ -266,7 +270,7 @@ func (u *Updater) GetProgram(ctx context.Context) error {
 		}
 		return change(u.Paths, func(s *State) {
 			if s.Program != nil && s.Program.Version == p.Version {
-				s.Program.Ready, s.Program.Root, s.Program.Contract = true, a.Root, a.Contract
+				s.Program.Ready, s.Program.Root, s.Program.Contract, s.Program.Newest = true, a.Root, a.Contract, a.Newest
 			}
 		})
 	}))
@@ -350,7 +354,7 @@ func (s State) Usable() bool {
 		return false
 	}
 	m, _, _ := s.Image.Mine()
-	return m.Contract == image.Contract || s.Program != nil && s.Program.Ready && s.Program.Contract == m.Contract
+	return image.Speaks(m.Contract) || s.Program != nil && s.Program.Ready && s.Program.takes(m)
 }
 
 // Ready returns what can be switched to now, together. root allows a program
@@ -364,11 +368,11 @@ func (u *Updater) Ready(s State, root bool) (program, img bool) {
 		next, _, _ = s.Image.Mine()
 	}
 	switch {
-	case p && i && s.Program.Contract == next.Contract:
+	case p && i && s.Program.takes(next):
 		return true, true
-	case p && (err != nil || s.Program.Contract == have.Contract):
+	case p && (err != nil || s.Program.takes(have)):
 		return true, false
-	case i && next.Contract == image.Contract:
+	case i && image.Speaks(next.Contract):
 		return false, true
 	}
 	return false, false

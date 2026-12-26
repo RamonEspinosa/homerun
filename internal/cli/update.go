@@ -90,7 +90,7 @@ func aboutCmd(p config.Paths, u *ui) *cobra.Command {
 				return err
 			}
 			backend.New(backend.Options{Paths: p, Log: slog.New(slog.DiscardHandler)}).Close()
-			raw, err := json.Marshal(update.About{Version: app.Version, Contract: image.Contract, Root: system.NeedsRoot()})
+			raw, err := json.Marshal(update.About{Version: app.Version, Contract: image.OldestContract, Newest: image.Contract, Root: system.NeedsRoot()})
 			if err == nil {
 				u.say("%s", raw)
 			}
@@ -453,7 +453,7 @@ func versions(p config.Paths) string {
 	s := app.Name + " " + app.Version
 	if m, err := image.Peek(image.Dir(p)); err == nil {
 		version, _ := ghrunner.Open(ghrunner.Dir(p)).Read().Best(m.RunnerVersion)
-		s += fmt.Sprintf(", VM image %s, GitHub's runner %s", m.ImageVersion, version)
+		s += fmt.Sprintf(", VM image %s, GitHub's runner %s", m.ImageVersion, cmp.Or(version, "not here yet"))
 	}
 	return s
 }
@@ -487,6 +487,9 @@ func (u *ui) printRunner(p config.Paths, set config.Settings) {
 	version, _ := st.Best(m.RunnerVersion)
 	const soon = "GitHub stops giving jobs to a runner about two months after a newer one came out"
 	switch {
+	case version == "" && m.Runner != nil:
+		why := cmp.Or(st.Problem, "the service gets it from GitHub")
+		u.warn("Runner", "GitHub's runner is not here yet, so no job starts: %s. The service tries again by itself", why)
 	case !set.KeepsRunner():
 		u.warn("Runner", "GitHub's runner stays at %s, because runner_updates is off. %s", version, soon)
 	case st.Unable == m.ImageVersion:
@@ -585,7 +588,7 @@ func (u *ui) printUpdates(p config.Paths, set config.Settings) {
 	}
 	if n := st.Image; n != nil {
 		m, _, _ := n.Mine()
-		if p := st.Program; m.Contract != image.Contract && (p == nil || !p.Ready || p.Root != "" || p.Contract != m.Contract) {
+		if st.Waits(m) {
 			soon = "waits, because it needs a newer version of " + app.Name
 		}
 		u.ok("Updates", "VM image %s %s", n.Version, soon)

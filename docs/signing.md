@@ -171,7 +171,7 @@ Do this when there is something new, above all a fix for a security hole. Nothin
    ```
 
    - The program needs a version that was never used, such as `v0.1.0`.
-   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. Then `python3 -I image/sources.py collect` gets the source that must go with it. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
+   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh --without-runner && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. `publish.sh` refuses an image with [GitHub's runner](runner-updates.md#the-first-runner) in it. Then `python3 -I image/sources.py collect` gets the source that must go with it. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
    - **A list has one image version, for the kinds of machines that it names.** For now that is `x86_64` alone, because the licences and sources are collected for that one, and `publish.sh` refuses others.
    - Leave out `--program` or `--image` below if that part has nothing new. If neither has, use `--renew` in place of both.
 
@@ -213,7 +213,7 @@ Do this when there is something new, above all a fix for a security hole. Nothin
 
 ### Leave the VM image out
 
-Only if you want to publish the program alone, for example because of the image's [licences](../image/SOURCES.md#open). Machines keep the image they have and get no newer one; everybody then builds it with `image/build.sh`, once: GitHub's runner in it [stays current by itself](runner-updates.md).
+Only if you want to publish the program alone, for example because of the image's [licences](../image/SOURCES.md#open). Machines keep the image they have and get no newer one; everybody then builds it with `image/build.sh`, once: GitHub's runner [stays current by itself](runner-updates.md).
 
 It takes a clear choice in two places. A list that has lost its image in another way is refused.
 

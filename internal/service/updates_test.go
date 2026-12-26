@@ -50,7 +50,7 @@ func updatable(t *testing.T) *updating {
 	u.x = &update.Updater{Paths: u.p, Exe: filepath.Join(folder(t), app.Name),
 		Source: func() (release.Source, error) { return u.srv.Source(), nil },
 		Ask: func(context.Context, string) (update.About, error) {
-			return update.About{Version: "v2", Contract: image.Contract}, nil
+			return update.About{Version: "v2", Contract: image.OldestContract, Newest: image.Contract}, nil
 		}}
 	files := map[string][]byte{app.Name: []byte("v2")}
 	if runtime.GOOS == "linux" {

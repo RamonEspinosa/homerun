@@ -180,7 +180,9 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	v.idle = s.idle
 	r := s.runner
 	if owner == nil {
-		r = b.jobRunner(files.Image, v)
+		if r = b.jobRunner(files.Image, v); r == nil && files.Image.Runner != nil {
+			return nil, errNoRunner
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -279,8 +281,8 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if err != nil {
 		return nil, err
 	}
-	if m.Contract != image.Contract {
-		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d", m.Contract, image.Contract)
+	if !image.Speaks(m.Contract) {
+		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d to %d", m.Contract, image.OldestContract, image.Contract)
 	}
 	if !b.canTake(files.Image, m.Features) && v.disk != nil {
 		if owner != nil {

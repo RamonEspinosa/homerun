@@ -25,8 +25,16 @@ import (
 	"time"
 )
 
-// Contract is the version of docs/vm-contract.md this program speaks.
-const Contract = 1
+// Contract is the newest version of docs/vm-contract.md that this program speaks. It
+// speaks all from OldestContract on: an image of the first version has GitHub's runner
+// inside, and one of the second has none.
+const (
+	OldestContract = 1
+	Contract       = 2
+)
+
+// Speaks reports whether this program can start VMs of a version of the contract.
+func Speaks(contract int) bool { return OldestContract <= contract && contract <= Contract }
 
 // File is a file's expected content.
 type File struct {
@@ -36,12 +44,20 @@ type File struct {
 
 // Manifest is the part of manifest.json that is used here.
 type Manifest struct {
-	Contract      int             `json:"contract"`
-	Arch          string          `json:"arch"`
-	ImageVersion  string          `json:"image_version"`
-	RunnerVersion string          `json:"runner_version"`
-	BootArgs      string          `json:"boot_args"`
-	Files         map[string]File `json:"files"`
+	Contract      int    `json:"contract"`
+	Arch          string `json:"arch"`
+	ImageVersion  string `json:"image_version"`
+	RunnerVersion string `json:"runner_version,omitempty"`
+	// Runner is what an image without a runner needs, and nil for one that has it inside.
+	Runner   *Runner         `json:"runner,omitempty"`
+	BootArgs string          `json:"boot_args"`
+	Files    map[string]File `json:"files"`
+}
+
+// Runner is a version of GitHub's runner, and what its archive at GitHub must be.
+type Runner struct {
+	Version string `json:"version"`
+	File
 }
 
 // Image is a checked image.
@@ -139,8 +155,12 @@ func open(dir string) (Image, error) {
 		return Image{}, fmt.Errorf("manifest.json: %w", err)
 	}
 	switch {
-	case m.Contract != Contract:
-		return Image{}, fmt.Errorf("it speaks version %d of the VM contract, not %d", m.Contract, Contract)
+	case !Speaks(m.Contract):
+		return Image{}, fmt.Errorf("it speaks version %d of the VM contract, not %d to %d", m.Contract, OldestContract, Contract)
+	case (m.Contract >= 2) != (m.Runner != nil) || m.Runner != nil && m.RunnerVersion != "":
+		return Image{}, errors.New("manifest.json does not say whether GitHub's runner is in it")
+	case m.Runner != nil && (m.Runner.Version == "" || m.Runner.Size <= 0 || len(m.Runner.SHA256) != 2*sha256.Size):
+		return Image{}, errors.New("manifest.json has no checksum of GitHub's runner")
 	case m.Arch != Arch():
 		return Image{}, fmt.Errorf("it is for %q, and this machine is %s", m.Arch, Arch())
 	case m.BootArgs == "":

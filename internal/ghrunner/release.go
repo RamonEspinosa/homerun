@@ -1,5 +1,6 @@
 // Package ghrunner keeps GitHub's runner current without a new VM image: it finds
-// the newest release, and remembers the disks that were made of it. VMs get such a
+// the newest release, and remembers the disks that were made of it. For an image without
+// a runner, it also gets the first one. VMs get such a
 // disk beside the image's own; see docs/runner-updates.md. Making and trying a disk
 // happens in a VM, which package firecracker does.
 package ghrunner
@@ -20,6 +21,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/RamonEspinosa/homerun/internal/image"
 )
 
 // The scripts for the VM that makes a disk, and for the one that tries it.
@@ -37,7 +40,14 @@ const (
 	maxArchive = 512 << 20
 )
 
-// Release is GitHub's newest runner for this machine's processor.
+// ErrGone means that GitHub has no such archive. ErrWrong means that what came is not
+// the expected file.
+var (
+	ErrGone  = errors.New("GitHub does not have it any more")
+	ErrWrong = errors.New("it is not the expected file")
+)
+
+// Release is a version of GitHub's runner for this machine's processor.
 type Release struct {
 	Version   string    `json:"version"`
 	URL       string    `json:"url"`
@@ -75,6 +85,21 @@ func arch() string {
 		return "x64"
 	}
 	return runtime.GOARCH
+}
+
+// First is the runner that an image without one names. Its checksum comes from the
+// image's manifest, not from GitHub.
+func First(r image.Runner) (Release, error) {
+	if !versionRE.MatchString(r.Version) || !sumRE.MatchString(r.SHA256) || r.Size <= 0 || r.Size > maxArchive {
+		return Release{}, errors.New("the VM image does not name a usable version of GitHub's runner")
+	}
+	return Release{Version: r.Version, URL: address(r.Version), SHA256: r.SHA256, Size: r.Size}, nil
+}
+
+func address(version string) string { return download + "v" + version + "/" + file(version) }
+
+func file(version string) string {
+	return "actions-runner-linux-" + arch() + "-" + version + ".tar.gz"
 }
 
 // Newer reports whether version a comes after b. What is no version is older than any.
@@ -132,10 +157,10 @@ func Latest(ctx context.Context) (r Release, err error) {
 	if !versionRE.MatchString(version) {
 		return r, fmt.Errorf("%.40q is not a version", found.Tag)
 	}
-	name := "actions-runner-linux-" + arch() + "-" + version + ".tar.gz"
+	name := file(version)
 	for _, f := range found.Assets {
 		sum, ok := strings.CutPrefix(f.Digest, "sha256:")
-		if f.Name == name && ok && sumRE.MatchString(sum) && f.URL == download+found.Tag+"/"+name && f.Size > 0 && f.Size <= maxArchive {
+		if f.Name == name && ok && sumRE.MatchString(sum) && f.URL == address(version) && f.Size > 0 && f.Size <= maxArchive {
 			return Release{version, f.URL, sum, f.Size, found.Published}, nil
 		}
 	}
@@ -188,6 +213,9 @@ func (r Release) Fetch(ctx context.Context, path string) (err error) {
 		return err
 	}
 	defer a.Body.Close()
+	if a.StatusCode == http.StatusNotFound {
+		return ErrGone
+	}
 	if a.StatusCode != http.StatusOK {
 		return errors.New(a.Status)
 	}
@@ -202,10 +230,10 @@ func (r Release) Fetch(ctx context.Context, path string) (err error) {
 	h := sha256.New()
 	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(a.Body, r.Size+1))
 	if err == nil && n != r.Size {
-		err = fmt.Errorf("it has not the %d bytes that GitHub names", r.Size)
+		err = fmt.Errorf("%w: it has not the %d bytes that it should have", ErrWrong, r.Size)
 	}
 	if err == nil && hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
-		err = errors.New("its checksum is not the one that GitHub names")
+		err = fmt.Errorf("%w: its checksum is wrong", ErrWrong)
 	}
 	if err == nil {
 		err = f.Truncate((r.Size + 511) / 512 * 512)

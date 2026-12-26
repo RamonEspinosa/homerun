@@ -72,7 +72,7 @@ func TestSetupDownloadsTheImage(t *testing.T) {
 	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
 	out, ok = m.getImage()
 	m.want(out, "version 2027.01.01 downloaded and checked")
-	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.RunnerVersion != "2.1" {
+	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.Runner == nil || img.Runner.Version != "2.300.0" {
 		t.Error(img, err)
 	}
 	n := len(srv.Requests)
@@ -191,11 +191,37 @@ func TestSetupRefusesAWrongImage(t *testing.T) {
 func (m machine) buildImage(version string) {
 	from, _ := image.BuildDir()
 	s := fake.New(m)
-	i := s.Image(version, image.Contract, []byte("own disk"))
+	i := s.Image(version, image.OldestContract, []byte("own disk"))
 	_ = os.MkdirAll(from, 0o700)
 	_ = os.WriteFile(filepath.Join(from, "vmlinux"), []byte("kernel "+version), 0o600)
 	_ = os.WriteFile(filepath.Join(from, "rootfs.img"), []byte("own disk"), 0o600)
 	_ = os.WriteFile(filepath.Join(from, "manifest.json"), i.Manifests[image.Arch()], 0o600)
+}
+
+// The published image comes without GitHub's runner. Until that is here, everything says so.
+func TestAMissingRunnerIsNamed(t *testing.T) {
+	m, srv := published(t)
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	m.getImage()
+	if !lacksRunner(m.paths) || !strings.Contains(versions(m.paths), "runner not here yet") {
+		t.Error("nobody notices:", versions(m.paths))
+	}
+	m.serve(0)
+	if err := config.WriteJSON(filepath.Join(m.paths.StateDir, "status.json"), service.Status{Version: "v1", Updated: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	store := ghrunner.Open(ghrunner.Dir(m.paths))
+	_ = store.Change(func(s *ghrunner.State) { s.Problem = "its checksum is wrong" })
+	out, _ := m.run("", "status")
+	m.want(out, "is not here yet, so no job starts: its checksum is wrong")
+	_ = store.Change(func(s *ghrunner.State) {
+		s.Problem, s.Good, s.Checked = "", &ghrunner.Runner{Version: "2.300.0"}, time.Now()
+	})
+	out, _ = m.run("", "status")
+	m.want(out, "GitHub's runner 2.300.0, kept current by itself")
+	if lacksRunner(m.paths) {
+		t.Error("it is here")
+	}
 }
 
 func TestOwnBuildIsUsedUnlessItIsOlder(t *testing.T) {
@@ -338,7 +364,7 @@ func TestAboutIsWhatAnUpdateReads(t *testing.T) {
 	m, _ := published(t)
 	out, err := m.run("", "about")
 	var a update.About
-	if e := json.Unmarshal([]byte(out), &a); err != nil || e != nil || a.Contract != image.Contract || a.Version != app.Version {
+	if e := json.Unmarshal([]byte(out), &a); err != nil || e != nil || a.Contract != image.OldestContract || a.Newest != image.Contract || a.Version != app.Version {
 		t.Errorf("%s: %v %v", out, err, e)
 	}
 	_ = os.WriteFile(m.paths.SettingsFile(), []byte("{"), 0o600)
@@ -461,7 +487,7 @@ func (m machine) newVersion(srv *fake.Server, root string) (*update.Updater, upd
 	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), files)})
 	x := &update.Updater{Paths: m.paths, Exe: exe, Source: func() (release.Source, error) { return srv.Source(), nil },
 		Ask: func(context.Context, string) (update.About, error) {
-			return update.About{Version: "v2", Contract: image.Contract, Root: root}, nil
+			return update.About{Version: "v2", Contract: image.OldestContract, Newest: image.Contract, Root: root}, nil
 		}}
 	_, err := x.Look(context.Background(), true)
 	if err := errors.Join(err, x.GetProgram(context.Background())); err != nil {
@@ -790,6 +816,9 @@ func TestStatusIsCalmWhileTheRunnerIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := ghrunner.Open(ghrunner.Dir(m.paths))
+	if lacksRunner(m.paths) {
+		t.Error("an image that was built here has its runner inside")
+	}
 	note := func(f func(*ghrunner.State)) {
 		t.Helper()
 		if err := store.Change(f); err != nil {
