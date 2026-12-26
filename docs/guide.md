@@ -86,11 +86,11 @@ The commands are in the [quick start](../README.md#quick-start), with the same n
 
 A rented machine, other systems and worries about SSH: [install.md](install.md). Jobs write a lot, so on a Raspberry Pi think about [a USB drive](other-drive.md).
 
-**1. Prepare the machine.** `ls /dev/kvm` must show a file. If not, turn on virtualization in the BIOS (VT-x or SVM). Log out and in again after the commands, so that the group `kvm` counts. Docker need not be installed: each VM has its own.
+**1. Prepare the machine.** `ls /dev/kvm` must show a file. If not, turn on virtualization in the BIOS (VT-x or SVM). Docker need not be installed: each VM has its own.
 
 **2. Get the program.** `./install` downloads what it needs and builds the source. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
 
-**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk. You should see `THE IMAGE PASSED` at the end.
+**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts after you log out and in again. Running jobs does not need the group. You should see `THE IMAGE PASSED` at the end.
 
 **On Ubuntu, the `sysctl` line switches off a protection:** normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
 

@@ -38,11 +38,10 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 
 For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
 
-1. Install tools, then log out and in again:
+1. Install tools:
 
    ```sh
    sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
-   sudo usermod -aG kvm "$USER"
    ```
 
 2. Install `homerun`:
@@ -52,7 +51,13 @@ For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
    ./install
    ```
 
-3. On Intel and AMD, go to step 4: it downloads the VM image, about 500 MB. On ARM, build the image, once (up to an hour). On Ubuntu, first run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)).
+3. On Intel and AMD, go to step 4: it downloads the VM image, about 500 MB. On ARM, build the image, once (up to an hour). Run this, then log out and in again:
+
+   ```sh
+   sudo usermod -aG kvm "$USER"
+   ```
+
+   On Ubuntu, also run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)). Then, in the folder `homerun`:
 
    ```sh
    image/build.sh && image/test/run.sh
@@ -72,7 +77,7 @@ In each job, change one line:
 runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
 ```
 
-Then set the [Actions variable](docs/guide.md#move-a-project) `CI_RUNNER` to `ci-linux-x64`, or `ci-linux-arm64` on ARM. To go back, delete it. While your machine is off, jobs wait, and fail after 24 hours.
+Then set the [Actions variable](docs/guide.md#move-a-project) `CI_RUNNER` to `ci-linux-x64`, or `ci-linux-arm64` on ARM; `homerun setup` ends with the commands for that. To go back, delete it. While your machine is off, jobs wait, and fail after 24 hours.
 
 Android, Windows, deploying at home: [what works and what doesn't](docs/guide.md#what-works).
 

@@ -17,7 +17,7 @@ import (
 )
 
 func pingCmd(p config.Paths, u *ui) *cobra.Command {
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "ping",
 		Short: "Let a monitoring service alert you when this machine takes no jobs",
 		Long: `Call a URL of a monitoring service of your choice every 5 minutes, but only while this
@@ -25,7 +25,6 @@ machine can take jobs. The service can then alert you when the calls stop. This 
 until you set a URL. Without a command, say whether it is on.
 
 A call is a plain GET request without any names or details. If it fails, jobs go on.`,
-		Args: cobra.NoArgs,
 		RunE: func(*cobra.Command, []string) error {
 			url, err := config.PingURL(p)
 			switch {
@@ -38,7 +37,7 @@ A call is a plain GET request without any names or details. If it fails, jobs go
 			}
 			return nil
 		},
-	}
+	})
 	var stdin bool
 	set := &cobra.Command{
 		Use:   "set",

@@ -123,6 +123,14 @@ func setup(cmd *cobra.Command, p config.Paths, u *ui, f *credentialFlags, repos,
 		u.sleepAdvice(system.WhenLinuxSleeps(system.Ask, os.DirFS("/")))
 	}
 
+	// Before the questions and the download: a machine that cannot run VMs should
+	// not cost anybody a token and 500 MB first.
+	if runtime.GOOS == "linux" && !noSystem {
+		if err := suits(); err != nil {
+			return err
+		}
+	}
+
 	// Credential: from flags, else the stored one if it works, else ask.
 	var api *githubapi.Client
 	if f.given() {
@@ -243,11 +251,7 @@ func setup(cmd *cobra.Command, p config.Paths, u *ui, f *credentialFlags, repos,
 	u.say("GitHub within about a minute; `%s status` shows it.", app.Name)
 	u.say("The test job was our own. The first real job still has to show that GitHub's side works.")
 	u.say("")
-	u.say("In your workflows, use this line for each job:")
-	u.say("")
-	u.say("  runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}")
-	u.say("")
-	u.say("and set the repo variable CI_RUNNER to %s. Delete it to go back to GitHub's runners.", s.Label)
+	u.sendJobs(targets, s.Label)
 	for _, name := range s.SizeNames() {
 		u.say("")
 		u.say("For jobs of the size %s, use this line, and set %s to %s:", name, config.Variable(name), s.PoolLabel(name))
@@ -261,6 +265,35 @@ func setup(cmd *cobra.Command, p config.Paths, u *ui, f *credentialFlags, repos,
 		u.say("  runs-on: ${{ vars.CI_RUNNER_MACOS || 'macos-latest' }}")
 	}
 	return nil
+}
+
+// suits says what this machine lacks to run job VMs, all at once. Replaced in tests,
+// which also run where there is no KVM.
+var suits = func() error { return errors.Join(kvm.Check(), system.CheckPrograms()) }
+
+// sendJobs says what is left to do at GitHub, so that jobs of these repos come here.
+func (u *ui) sendJobs(targets []config.Target, label string) {
+	u.say("Jobs come here once you do two things. In your workflows, use this line for each job:")
+	u.say("")
+	u.say("  runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}")
+	u.say("")
+	u.say("And set the variable CI_RUNNER to %s, with GitHub's tool gh on any computer:", label)
+	u.say("")
+	org := false
+	for _, t := range targets {
+		repo := t.String()
+		if t.IsOrg() {
+			org = true
+			repo += "/REPO"
+		}
+		u.say("  gh variable set CI_RUNNER --body %s -R %s", label, repo)
+	}
+	u.say("")
+	if org {
+		u.say("Put the name of a repo in place of REPO, and repeat that for each one.")
+	}
+	u.say("Or on GitHub's page of the repo: Settings > Secrets and variables > Actions > Variables.")
+	u.say("To go back to GitHub's runners, delete the variable.")
 }
 
 // adopt tries a new credential and stores it, so that a later failure in setup
@@ -473,12 +506,6 @@ func (u *ui) installSystem(ctx context.Context, p config.Paths) error {
 	if err := backend.Room(p); err != nil {
 		return err
 	}
-	if err := kvm.Check(); err != nil {
-		return err
-	}
-	if err := system.CheckPrograms(); err != nil {
-		return err
-	}
 	u.say("")
 	u.say("The next part changes the system, so sudo may ask for your password. It will:")
 	for _, s := range in.Steps() {
@@ -567,7 +594,7 @@ func systemArgs(in system.Install) []string {
 // systemCmd is what setup and uninstall run through sudo.
 func systemCmd(u *ui) *cobra.Command {
 	var in system.Install
-	cmd := &cobra.Command{Use: "system", Short: "System changes; setup and uninstall run this through sudo", Hidden: true, Args: cobra.NoArgs}
+	cmd := group(&cobra.Command{Use: "system", Short: "System changes; setup and uninstall run this through sudo", Hidden: true})
 	fs := cmd.PersistentFlags()
 	fs.StringVar(&in.User, "user", "", "")
 	fs.StringVar(&in.Home, "home", "", "")

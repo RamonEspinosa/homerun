@@ -28,7 +28,7 @@ func sizeCmd(p config.Paths, u *ui) *cobra.Command {
 		}
 		return s.SizeNames(), cobra.ShellCompDirectiveNoFileComp
 	}
-	cmd := &cobra.Command{
+	cmd := group(&cobra.Command{
 		Use:   "size",
 		Short: "Give some jobs more or less CPU and memory than others",
 		Long: `Without a command, list the job sizes of this machine. A job gets the usual size,
@@ -39,9 +39,8 @@ Jobs of all sizes and repos run side by side as far as CPU and memory allow. Whe
 one size keeps the machine full, the next room is kept for another one that waits;
 that needs "Actions: read", and does not work for organizations.`,
 		Example: fmt.Sprintf("  %[1]s size set large 4 8192\n  %[1]s size remove large", app.Name),
-		Args:    cobra.NoArgs,
 		RunE:    list,
-	}
+	})
 	cmd.AddCommand(
 		&cobra.Command{
 			Use:               "set name cpus memory_mb",
