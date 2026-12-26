@@ -32,6 +32,8 @@ type JobRecord struct {
 	Result string    `json:"result,omitempty"` // GitHub's word
 	Cache  string    `json:"cache,omitempty"`  // see runner.CacheUser
 	Reason           // why this machine ended it
+	// Private means that strangers could not send it. False also when that is not known.
+	Private bool `json:"private,omitempty"`
 }
 
 // Waited is the time from being queued until it had a runner, if known.
@@ -82,6 +84,9 @@ func (d *Dispatcher) record(name, target string, j runner.Job, cache string, why
 		x = old
 	} else if t, err := config.ParseID(target); err == nil {
 		x.Repo = t.String()
+	}
+	if r := d.runs[name]; r != nil && r.target != "" { // without a target, nothing is known of it
+		x.Private = !r.public
 	}
 	put := func(to *string, s string) {
 		if s != "" {

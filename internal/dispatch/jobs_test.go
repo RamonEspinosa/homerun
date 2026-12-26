@@ -466,3 +466,40 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// What a job would cost on GitHub depends on it.
+func TestJobsOfPrivateReposAreMarked(t *testing.T) {
+	for _, public := range []bool{true, false} {
+		h, store := newHub(), onDisk(t)
+		h.jobs["o/a"] = 1
+		h.repoID, h.public["o/a"] = map[string]int64{"o/a": 7}, public
+		r := start(t, h, fake.New(), store, fast)
+		p := r.plan(1, "l", "o/a")
+		if public {
+			p.Public = map[string]int64{"o/a": 7}
+		}
+		r.d.Apply(p)
+		i := r.another()
+		h.set("o/a", 1, named(i, "test", 7))
+		i.Finish()
+		r.released(i)
+		h.set("o/a", 0, outcome(i, "test", 7, "succeeded")) // the runner is gone by now
+		r.stop()
+		all, err := ReadJobs(store.path)
+		if err != nil || len(all) != 1 || all[0].Result != "succeeded" || all[0].Private == public {
+			t.Errorf("public %v: %+v %v", public, all, err)
+		}
+	}
+}
+
+func TestAJobOfAnUnknownRunnerIsNotCalledPrivate(t *testing.T) {
+	r := start(t, newHub(), fake.New(), nil, fast)
+	r.d.mu.Lock()
+	r.d.runs["m-1"] = &run{name: "m-1"}
+	r.d.record("m-1", "", runner.Job{Repo: "o/a", Run: 1}, "", Reason{})
+	delete(r.d.runs, "m-1")
+	r.d.mu.Unlock()
+	if r.last().Private {
+		t.Error("nobody said so")
+	}
+}

@@ -137,6 +137,8 @@ Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's
 
 Changes apply within seconds and never interrupt running jobs. Every command explains itself with `--help`.
 
+Below its list, `homerun jobs` estimates what the remembered jobs of private repos, at most 100, would cost on GitHub's standard runners, with each job rounded up to a full minute. It is not what you saved: your plan's included usage may have covered some of it, and GitHub's machines may be faster or slower than yours.
+
 ### Another repo
 
 Edit the token on GitHub so that it includes the repo, run `homerun repo add owner/repo`, and set `CI_RUNNER` there. A token covers one owner and a machine keeps one credential, so a machine serves the repos of one person or organization. Organizations and GitHub Apps are built, but not tested.
