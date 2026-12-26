@@ -51,13 +51,17 @@ For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
    ./install
    ```
 
-3. On Intel and AMD, go to step 4: it downloads the VM image, about 500 MB. On ARM, build the image, once (up to an hour). Run this, then log out and in again:
+   It ends with the step that comes next for your machine.
+
+3. **Only on ARM**, such as a Raspberry Pi: build the VM image, once. It takes up to an hour. On Intel and AMD, skip this; step 4 downloads the image, about 500 MB.
+
+   Run this, then log out and in again:
 
    ```sh
    sudo usermod -aG kvm "$USER"
    ```
 
-   On Ubuntu, also run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)). Then, in the folder `homerun`:
+   On Ubuntu, also run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)). Then, in the folder `homerun`, and over SSH inside `tmux`, so that a lost connection does not stop it:
 
    ```sh
    image/build.sh && image/test/run.sh

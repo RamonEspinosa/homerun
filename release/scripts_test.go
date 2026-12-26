@@ -459,10 +459,13 @@ func TestInstallNamesTheProgramsVersion(t *testing.T) {
 func TestInstallNamesTheNextStep(t *testing.T) {
 	r := clone(t)
 	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo x86_64 ;; *) echo Linux ;; esac\n", 0o755)
-	r.want(r.must("./install"), "Now run:")
+	const skip = `so skip step 3 of "Quick start"`
+	out := r.must("./install")
+	r.want(out, "Now run:")
+	r.want(out, "Setup downloads the VM image, "+skip)
 	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo aarch64 ;; *) echo Linux ;; esac\n", 0o755)
-	const first, last = `step 3 of "Quick start" in README.md`, "Now run:"
-	if out := r.must("./install"); !strings.Contains(out, first) || strings.Contains(out, last) {
+	const first, last = `has to build its VM image, once. That is step 3 of "Quick start" in README.md`, "Now run:"
+	if out := r.must("./install"); !strings.Contains(out, first) || strings.Contains(out, last) || strings.Contains(out, skip) {
 		t.Error(out)
 	}
 	if arch := runtime.GOARCH; arch == "amd64" {
@@ -470,7 +473,9 @@ func TestInstallNamesTheNextStep(t *testing.T) {
 	} else {
 		r.build(arch)
 	}
-	out := r.must("./install")
+	out = r.must("./install")
+	r.want(out, "A VM image is here already, in ")
+	r.want(out, skip)
 	if !strings.Contains(out, last) || strings.Contains(out, first) || strings.Contains(out, "version is unknown") {
 		t.Error(out)
 	}
