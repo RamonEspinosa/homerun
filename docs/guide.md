@@ -66,7 +66,7 @@ The build of the VM image takes up to an hour on a Raspberry Pi. On Intel and AM
 | Storage | Normal disk space | [A dedicated block device](https://fireactions.io/latest/user-guide/installation/#prerequisites), which setup wipes |
 | Home network | Blocked, and checked before taking jobs, with [known gaps](network-block.md#what-it-does-not-prevent) | No block in [the documented setup](https://fireactions.io/latest/user-guide/installation/#configure-cni-network) |
 | Cache between jobs | Built in | [Not built in](https://fireactions.io/latest/); a [Docker registry mirror](https://fireactions.io/latest/tutorials/docker-registry-mirror/) can be added |
-| VM image | [Built on your machine](#the-vm-image) | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
+| VM image | [Ready to download](#the-vm-image) for Intel and AMD, or your own; on ARM, built on your machine | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
 | Monitoring | `homerun status` and `homerun jobs` | [Prometheus metrics](https://fireactions.io/latest/user-guide/metrics/), and [commands](https://fireactions.io/latest/reference/cli/) such as `fireactions ps` |
 | Track record | New and early; no use reported beyond its maintainer | [Since 2023](https://github.com/hostinger/fireactions/commit/b9960186c7eb695fbb0a8c59f8194d8604e72ee4), [used in production](https://fireactions.io/latest/user-guide/overview/#is-it-ready-for-production) at Hostinger; its docs still call it early |
 
