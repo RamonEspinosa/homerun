@@ -59,7 +59,7 @@ console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init ip=<guest>
 `<dns1>` must be a public resolver, because VMs may not reach the home network. There is no DHCP client. Leave out `ip=` for a VM without a network.
 
 **vsock.** Attach one vsock device, any `guest_cid` of 3 or more. This is the only control channel.
-The serial console is a log for people. The job can write anything to it, so cap its size, never parse it, and strip control characters before showing it: they can take over a terminal.
+The serial console is a log for people. The job can write anything to it, so cap its size, never parse it, and strip control characters before showing it: they can take over a terminal. `homerun` replaces them in the consoles that it keeps.
 
 ## Control protocol
 

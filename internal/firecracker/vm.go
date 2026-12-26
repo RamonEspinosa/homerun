@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/disk"
@@ -654,7 +656,7 @@ func (v *vm) remove(ctx context.Context) error {
 }
 
 // keepConsole saves the console of a VM that did not end well. Jobs can write to
-// it, so it is only for people, and capped in size and number.
+// it, so it is only for people, capped in size and number, and safe for a terminal.
 func (v *vm) keepConsole() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -673,7 +675,7 @@ func (v *vm) keepConsole() {
 	v.saved = true
 	dir := filepath.Join(v.b.o.Dir, "logs")
 	name := time.Now().UTC().Format("20060102-150405.000") + "-" + v.ID + ".log"
-	if err := config.WriteFile(filepath.Join(dir, name), raw); err != nil {
+	if err := config.WriteFile(filepath.Join(dir, name), printable(raw)); err != nil {
 		return
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, "*.log")) // sorted, so by time
@@ -681,6 +683,17 @@ func (v *vm) keepConsole() {
 		_ = os.Remove(old[0])
 		old = old[1:]
 	}
+}
+
+// printable replaces what can take over a terminal, such as control characters.
+func printable(raw []byte) []byte {
+	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	return bytes.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) && r != utf8.RuneError {
+			return r
+		}
+		return '?'
+	}, raw)
 }
 
 // allocated is how much disk a sparse file takes.

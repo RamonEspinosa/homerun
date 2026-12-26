@@ -36,6 +36,7 @@ import (
 type fakeNet struct {
 	reserved func(id string) // when a place was given
 	dir      string
+	console  string // what the VM adds to its console
 	// job plays the guest from the request on; the VM ends when it returns.
 	job func(g *guest, r request)
 
@@ -145,7 +146,7 @@ func (n *fakeNet) Start(_ context.Context, v network.VM) error {
 	if n.fail != nil {
 		return n.fail
 	}
-	_ = os.WriteFile(filepath.Join(n.dir, v.ID, "console.log"), []byte("console of "+v.ID), 0o600)
+	_ = os.WriteFile(filepath.Join(n.dir, v.ID, "console.log"), []byte("console of "+v.ID+n.console), 0o600)
 	f, err := os.Open(filepath.Join(n.dir, v.ID))
 	if err != nil {
 		return err
@@ -367,6 +368,31 @@ func TestFailuresLeaveNothing(t *testing.T) {
 		if logs, _ := filepath.Glob(filepath.Join(r.o.Dir, "logs", "*.log")); len(logs) != 1 {
 			t.Errorf("%s: %d consoles kept", name, len(logs))
 		}
+	}
+}
+
+func TestAKeptConsoleIsSafeForATerminal(t *testing.T) {
+	for in, want := range map[string]string{
+		"Linux 6\r\nä\tok\n":              "Linux 6\nä\tok\n",
+		"\x1b]0;title\a\x1b[2Jx\ry\b\x7f": "?]0;title??[2Jx?y??",
+		"\u009b31m \u202e \x9b\xff":       "?31m ? ??",
+	} {
+		if got := string(printable([]byte(in))); got != want {
+			t.Errorf("%q became %q, not %q", in, got, want)
+		}
+	}
+	r := fresh(t, func(*guest, request) {})
+	r.configure(t, false)
+	r.net.console = "\x1b[2Jdone\n"
+	if _, err := r.Start(t.Context(), spec); err == nil {
+		t.Fatal("no error")
+	}
+	logs, _ := filepath.Glob(filepath.Join(r.o.Dir, "logs", "*.log"))
+	if len(logs) != 1 {
+		t.Fatalf("%d consoles kept", len(logs))
+	}
+	if raw, _ := os.ReadFile(logs[0]); !strings.HasSuffix(string(raw), "?[2Jdone\n") {
+		t.Errorf("kept %q", raw)
 	}
 }
 
