@@ -32,7 +32,7 @@ jobs:
         image: redis:8.12.2-alpine
         options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - name: In the container, with the repo and the service
@@ -93,7 +93,7 @@ jobs:
       run:
         working-directory: internal/livetest/compat
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - run: npm ci --no-audit --no-fund
@@ -106,10 +106,10 @@ jobs:
     runs-on: ci-linux-x64
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         if: success() || failure()
         with:
           node-version: 22
@@ -121,7 +121,7 @@ jobs:
         run: |
           node --version | grep '^v22\.'
           npm ci --no-audit --no-fund
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         if: success() || failure()
         with:
           python-version: "3.13"
@@ -131,7 +131,7 @@ jobs:
           python --version | grep '^Python 3\.13\.'
           python -m pip install --disable-pip-version-check requests
           python -c 'import requests, ssl, sqlite3'
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         if: success() || failure()
         with:
           go-version-file: go.mod
@@ -146,7 +146,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: echo "from run ${{ github.run_id }}" > made.txt
-      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
         with:
           name: made
           path: made.txt
@@ -159,7 +159,7 @@ jobs:
     runs-on: ci-linux-x64
     timeout-minutes: 5
     steps:
-      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
         with:
           name: made
       - run: grep -x "from run ${{ github.run_id }}" made.txt
@@ -205,13 +205,13 @@ jobs:
     runs-on: ci-linux-x64
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           driver: ${{ matrix.driver }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: internal/livetest/compat/image
           build-args: RUN=${{ github.run_id }}
@@ -237,19 +237,19 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
-      - name: The package must not exist yet, because it is deleted at the end
+      - name: A package of this run only, because it is deleted at the end
         id: new
         run: |
-          name=homerun-compat-$(uname -m)
+          name=homerun-compat-${{ github.run_id }}-${{ github.run_attempt }}
           package=users/${{ github.repository_owner }}/packages/container/$name
           if gh api "$package" > out 2>&1; then echo "::error::$name exists already"; exit 1; fi
           grep 'HTTP 404' out
           echo "package=$package" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name" >> "$GITHUB_OUTPUT"
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
         with:
           driver: docker
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -257,7 +257,7 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         id: push
         with:
           context: internal/livetest/compat/image
