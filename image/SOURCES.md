@@ -23,7 +23,9 @@ cat sources-x86_64.tar.* | tar -x
 | Parts of Docker's programs, `gh` and `yq` | MPL-2.0, for a few also another one | `go/`, listed in [go-sources.txt](go-sources.txt) | https://proxy.golang.org |
 | The scripts that build the image | Apache-2.0 | `build/` | `image/` in this repo |
 
-**What is compiled into Ubuntu's programs** is in the archive in exactly that version, also if the image itself has a newer one: Ubuntu notes it in each package (`Built-Using`, `Static-Built-Using`). The build writes that into `sources.txt`. What was replaced in Ubuntu's archive before that moment comes from the earlier ones that `versions.env` names. All of it is checked against Ubuntu's signature.
+**What is compiled into Ubuntu's programs** is in the archive in exactly that version, also if the image itself has a newer one, where Ubuntu notes it (`Built-Using`, `Static-Built-Using`). For QEMU and tini it must be noted, or no image is published. Some packages have no such note, for example `rust-coreutils`. For those, the archive has their own source package only. The build writes that into `sources.txt`. What was replaced in Ubuntu's archive before that moment comes from the earlier ones that `versions.env` names. All of it is checked against Ubuntu's signature when it is collected.
+
+**What the check before publishing does not stop.** `collect` keeps the checksums of Ubuntu's signed lists in `sources.sha256`, beside the archive, and `check` compares the two. That finds a file that is missing, damaged or changed. It does not find a change by somebody who also edits `sources.sha256`, or the scripts: whoever controls the computer that builds decides what is published, as with [the image itself](../docs/signing.md#what-this-does-not-protect-from).
 
 **Why Ubuntu's QEMU and tini.** Up to image 2026.12.25.1, both came from Docker. Nothing says which versions of Alpine's packages went into that QEMU, nor which glibc into Docker's `docker-init`, so their complete source could not be collected.
 

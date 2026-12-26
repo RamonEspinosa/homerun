@@ -10,7 +10,11 @@ all Ubuntu packages and of what is compiled into them, the parts of other progra
 whose licence asks for it (go-sources.txt), and the scripts that build the image.
 
 Ubuntu's come from its archive as it was at one moment, and are checked against its
-signed lists. release/publish.sh runs `check` and publishes nothing if it fails.
+signed lists. `collect` writes the checksums from there into sources.sha256, outside of
+the archive, and `check` compares with them. So it finds an archive that was damaged,
+cut or changed, but not one whose sources.sha256 was changed to fit: nobody signs that
+file. It guards against mistakes, not against whoever controls the computer that builds.
+release/publish.sh runs `check` and publishes nothing if it fails.
 """
 import argparse
 import fcntl
@@ -20,6 +24,7 @@ import lzma
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tarfile
 from concurrent.futures import ThreadPoolExecutor
@@ -33,6 +38,9 @@ PIECE = 1900 << 20  # a file of a GitHub release must be smaller than 2 GiB
 # These come from Docker, under the Apache licence. What is in them is in THIRD-PARTY.txt.
 NOT_UBUNTU = {"docker-ce": "DOCKER_CE_VERSION", "docker-ce-cli": "DOCKER_CE_VERSION", "containerd.io": "CONTAINERD_VERSION",
               "docker-buildx-plugin": "BUILDX_VERSION", "docker-compose-plugin": "COMPOSE_VERSION"}
+# Static programs that the image takes from Ubuntu: their source package, and what Ubuntu
+# must say is compiled into them, because its licence asks for the source.
+STATIC = {"qemu-user": ("qemu", {"glibc", "glib2.0"}), "tini-static": ("tini", {"glibc"})}
 # Folders of /usr/share/doc whose texts no package brings: the files that must be there.
 NOTICES = ("ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright", "actions-runner/copyright",
            "qemu/copyright", "qemu/COPYING", "qemu/COPYING.LIB", "qemu/copyright.libglib2.0-0t64", "qemu/copyright.libsysprof-capture-4-dev",
@@ -63,7 +71,7 @@ def text(*path):
 
 def packages(listing, v):
     """The source packages, as (name, version), of a sources.txt."""
-    found = set()
+    found, static = set(), {}
     for line in listing.splitlines():
         f = line.split("\t")
         if len(f) != 6 or not all(f[:4]):
@@ -73,13 +81,19 @@ def packages(listing, v):
                 die(f"{f[0]} in the image is {f[1]}, not {v[NOT_UBUNTU[f[0]]]}")
             continue
         found.add((f[2], f[3]))
+        contains = set()
         for part in filter(None, (p.strip() for p in (f[4] + "," + f[5]).split(","))):
             m = re.fullmatch(r"(\S+) \(= (\S+)\)", part)
             if not m:
                 die(f"{f[0]} says that it contains {part!r}, which names no version")
             found.add(m.groups())
-    if not any(name == "qemu" for name, _ in found):
-        die("sources.txt does not name QEMU; build the image again")
+            contains.add(m[1])
+        static[f[0]] = f[2], contains
+    for name, (source, parts) in STATIC.items():
+        if name not in static or static[name][0] != source:
+            die(f"sources.txt does not name {name}, made from {source}; build the image again")
+        if parts - static[name][1]:
+            die(f"sources.txt does not say which {' and '.join(sorted(parts - static[name][1]))} is compiled into {name}")
     return found
 
 
@@ -88,13 +102,20 @@ def folder(name, version):
 
 
 def own_files():
-    """The files that build the image, by their place in the archive. No pages."""
-    out = {}
-    for root, dirs, files in os.walk(HERE):
-        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
-        for name in sorted(f for f in files if not f.endswith(".md")):
-            path = os.path.join(root, name)
-            out["build/" + os.path.relpath(path, HERE)] = path
+    """The files that build the image, by their place in the archive. Without this folder's
+    pages, and only what git tracks: the archive is public, and other files are not."""
+    env = {k: x for k, x in os.environ.items() if not k.startswith("GIT_")}  # which could name another repo
+    try:
+        r = subprocess.run(["git", "-C", HERE, "ls-files", "-z"], capture_output=True, text=True, env=env)
+    except OSError as e:
+        die(f"git does not run, so it is not known which files belong to the source: {e}")
+    names = [n for n in r.stdout.split("\0") if n]
+    if r.returncode or "sources.py" not in names:
+        die(f"git does not say which files belong to the source: {r.stderr.strip() or 'this folder is not in a clone'}")
+    out = {"build/" + n: os.path.join(HERE, n) for n in names if "/" in n or not n.endswith(".md")}
+    for path in out.values():
+        if not os.path.isfile(path):
+            die(f"{path} is missing, but git tracks it")
     return out
 
 
@@ -118,7 +139,7 @@ def kernel_files(v):
 
 def inputs():
     """What image/build.sh notes beside each part: the files that it was made from."""
-    listed = []
+    listed = ["build.sh", "vm.py"]
     for top in ("builder", "kernel", "rootfs"):
         for root, _, files in os.walk(os.path.join(HERE, top)):
             listed += [os.path.relpath(os.path.join(root, f), HERE) for f in files]
@@ -203,9 +224,10 @@ def collect(work, size):
     base = f"ubuntu-base-{v['UBUNTU_VERSION']}-base-amd64.tar.gz"
     with tarfile.open(get(f"https://cdimage.ubuntu.com/ubuntu-base/releases/{v['UBUNTU_VERSION']}/release/{base}", v["UBUNTU_SHA256_amd64"])) as t:
         keyring = next(t.extractfile(m).read() for m in t if m.name.endswith("usr/share/keyrings/ubuntu-archive-keyring.gpg"))
-    jobs = dict(kernel_files(v))
+    ubuntu = {}
     for (name, version), (at, files) in find(wanted, v, keyring).items():
-        jobs |= {folder(name, version) + f: (f"{at}/{f}", s) for f, s in files.items()}
+        ubuntu |= {folder(name, version) + f: (f"{at}/{f}", s) for f, s in files.items()}
+    jobs = kernel_files(v) | ubuntu
     for module, version, s in go_sources():
         escaped = re.sub("[A-Z]", lambda m: "!" + m[0].lower(), module)
         jobs[f"go/{module.replace('/', '_')}@{version}.zip"] = f"https://proxy.golang.org/{escaped}/@v/{version}.zip", s
@@ -240,6 +262,9 @@ def collect(work, size):
                 t.add(files[name], name, filter=plain)
     shutil.rmtree(end, ignore_errors=True)
     os.rename(end + ".new", end)
+    # From the signed lists, not from the files. Until it is there, `check` fails.
+    with open(end + ".sha256", "w") as f:
+        f.writelines(f"{s}  {name}\n" for name, (_, s) in sorted(ubuntu.items()))
 
 
 # --- Check ------------------------------------------------------------------------
@@ -303,6 +328,8 @@ def check(work):
         for name in sorted(now.keys() | made_from.keys()):
             if now.get(name) != made_from.get(name):
                 bad.append(f"the {part} was built with another {name}; build all of it again")
+    own = own_files()
+    bad += [f"{name} is part of the build, but git does not track it" for name in sorted(now) if "build/" + name not in own]
     if f"image {v['IMAGE_VERSION']}." not in text(HERE, "SOURCES.md"):
         bad.append(f"SOURCES.md is not for image {v['IMAGE_VERSION']}")
     notices = dict(reversed(line.split()) for line in text(out, "licences.txt").splitlines())
@@ -320,12 +347,17 @@ def check(work):
 
     # Everything that has to be in the archive, with its checksum if that is known here.
     want = {name: s for name, (_, s) in kernel_files(v).items()}
-    want |= {name: sha(path) for name, path in own_files().items()}
+    want |= {name: sha(path) for name, path in own.items()}
     want |= {f"go/{m.replace('/', '_')}@{version}.zip": s for m, version, s in go_sources()}
     want |= {"README": None, "kernel/kernel.config": listed["kernel.config"]}
     wanted = packages(text(out, "sources.txt"), v)
+    pieces = pieces_of(os.path.join(out, "sources"))
+    try:
+        signed = dict(reversed(line.split()) for line in text(out, "sources.sha256").splitlines())
+    except (OSError, ValueError):
+        die("sources.sha256 is missing or damaged; run image/sources.py collect")
     have, described = {}, {}
-    with io.BufferedReader(Joined(pieces_of(os.path.join(out, "sources"))), 1 << 20) as whole:
+    with io.BufferedReader(Joined(pieces), 1 << 20) as whole:
         try:
             t = tarfile.open(fileobj=whole, mode="r|")
             for m in t:
@@ -334,6 +366,8 @@ def check(work):
                     h.update(block)
                     if m.name.endswith(".dsc"):
                         dsc += block
+                if m.name in have:
+                    bad.append(f"{m.name} is there twice in the sources")
                 have[m.name] = h.hexdigest()
                 if dsc:
                     # It can be signed: the fields are in the middle.
@@ -342,16 +376,22 @@ def check(work):
         except (tarfile.TarError, EOFError, StopIteration, KeyError) as e:
             die(f"the archive of the sources is damaged: {e}")
     for name, version in sorted(wanted):
-        files = described.get((name, version, folder(name, version)))
+        at = folder(name, version)
+        listed_here = {f: s for f, s in signed.items() if f.startswith(at)}
+        if not any(f.endswith(".dsc") for f in listed_here) or len(listed_here) < 2:
+            bad.append(f"sources.sha256 does not list the source of {name} {version}; run image/sources.py collect")
+        want |= listed_here
+        files = described.get((name, version, at))
         if not files:
             bad.append(f"the source of {name} {version} is missing")
-        else:
-            want |= {folder(name, version) + f: s for f, s in files.items()}
+        elif files.items() - {(f.removeprefix(at), s) for f, s in listed_here.items()}:
+            bad.append(f"the .dsc of {name} {version} names other files than Ubuntu's signed list")
     for name, s in want.items():
         if name not in have:
             bad.append(f"{name} is missing in the sources")
         elif s and have[name] != s:
             bad.append(f"{name} in the sources is not the right one")
+    bad += [f"{name} does not belong in the sources" for name in sorted(have.keys() - want.keys())]
     if bad:
         die("\n  ".join(["this image must not be published:", *bad]))
     print(f"the sources are complete: {len(wanted)} source packages, the kernel and {len(go_sources())} other parts")

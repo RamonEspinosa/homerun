@@ -20,7 +20,7 @@ plus `kernel.config` and `packages.txt` for reference, and `sources.txt`, `licen
 
 Linux with access to `/dev/kvm` (on most systems, membership in the group `kvm`), unprivileged user namespaces (Ubuntu restricts them; the script says how to allow them), `/dev/net/tun`, and `curl`, `nft`, `ip`, `mke2fs`, `unshare` and `python3` 3.11 or later.
 Neither root nor Docker is needed: each build runs as root inside a throwaway Firecracker VM.
-`sources.py` and `notices.py` also need `gpgv`, and `notices.py` needs Go and `dpkg-deb`.
+`sources.py` and `notices.py` also need `gpgv`, `sources.py` needs `git` and a clone of this repo, and `notices.py` needs Go and `dpkg-deb`.
 A build needs up to 4 GiB of disk per part, refuses to go below 3 GiB free, and removes its temporary files.
 
 ## How it works

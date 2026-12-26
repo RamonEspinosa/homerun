@@ -60,7 +60,7 @@ need_disk() { # <GiB>: size of the build disk, on top of 3 GiB that must stay fr
 }
 sha() { local v="$1_SHA256_$2"; echo "${!v}"; }
 inputs() { # what a part is made from; sources.py compares it before an image is published
-  (cd "$here" && find builder kernel rootfs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+  (cd "$here" && find build.sh vm.py builder kernel rootfs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
   grep -Ev '^(#|UBUNTU_SOURCE_SNAPSHOTS=|[[:space:]]*$)' "$here/versions.env" | sha256sum | sed 's/-$/versions.env/'
 }
 fetch() { # <file name> <sha256> <url>

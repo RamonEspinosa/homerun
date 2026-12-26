@@ -73,7 +73,7 @@ func clone(t *testing.T) *repo {
 	r := &repo{T: t, dir: filepath.Join(d, "repo"), home: filepath.Join(d, "home"), bin: filepath.Join(d, "tools"), log: filepath.Join(d, "gh.log")}
 	for _, f := range []string{"install", "mise.toml", "go.mod", "image/versions.env", "internal/app/app.go", "release/publish.sh", "release/sign.sh",
 		"LICENSE", "release/THIRD-PARTY.txt", "image/SOURCES.md", "image/sources.py", "image/archive.py", "image/go-sources.txt",
-		"image/builder/kernel.sh", "image/kernel/job.config",
+		"image/build.sh", "image/vm.py", "image/builder/kernel.sh", "image/kernel/job.config",
 		"image/rootfs/usr/share/doc/qemu/COPYING", "image/rootfs/usr/share/doc/qemu/COPYING.LIB",
 		"image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt", "image/rootfs/usr/share/doc/ci-runners/copyright"} {
 		raw, err := os.ReadFile(filepath.Join("..", f))
@@ -141,7 +141,8 @@ func (r *repo) build(arch string) {
 	r.write(filepath.Join(dir, "manifest.json"), string(out), 0o644)
 	script, _ := os.ReadFile("../image/build.sh")
 	inputs := regexp.MustCompile(`(?ms)^inputs\(\) \{.*?^\}\n`).FindString(string(script))
-	r.write(filepath.Join(dir, "sources.txt"), "bash\t5-1\tbash\t5-1\t\t\nqemu-user\t1:9-1\tqemu\t1:9-1\tglibc (= 2-1)\t\n", 0o644)
+	r.write(filepath.Join(dir, "sources.txt"), "bash\t5-1\tbash\t5-1\t\t\nqemu-user\t1:9-1\tqemu\t1:9-1\tglibc (= 2-1), glib2.0 (= 3-1)\t\n"+
+		"tini-static\t4-1\ttini\t4-1\tglibc (= 2-1)\t\n", 0o644)
 	notices := ""
 	for _, f := range []string{"ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright", "actions-runner/copyright",
 		"qemu/copyright", "qemu/COPYING", "qemu/COPYING.LIB", "qemu/copyright.libglib2.0-0t64", "qemu/copyright.libsysprof-capture-4-dev", "docker-init/copyright"} {
@@ -179,7 +180,7 @@ func (r *repo) source(dir, without string) {
 	for _, f := range []string{"linux-" + string(kernel.FindSubmatch(versions)[1]) + ".tar.xz", "base.config", "firecracker-LICENSE", "firecracker-NOTICE"} {
 		files["kernel/"+f] = "from the kernel"
 	}
-	for _, p := range [][2]string{{"bash", "5-1"}, {"qemu", "1:9-1"}, {"glibc", "2-1"}} {
+	for _, p := range [][2]string{{"bash", "5-1"}, {"qemu", "1:9-1"}, {"glibc", "2-1"}, {"glib2.0", "3-1"}, {"tini", "4-1"}} {
 		_, short, ok := strings.Cut(p[1], ":")
 		if !ok {
 			short = p[1]
@@ -196,6 +197,13 @@ func (r *repo) source(dir, without string) {
 		}
 		return nil
 	})
+	signed := ""
+	for name, content := range files {
+		if strings.HasPrefix(name, "ubuntu/") {
+			signed += sum(content) + "  " + name + "\n"
+		}
+	}
+	r.write(filepath.Join(dir, "sources.sha256"), signed, 0o644)
 	delete(files, without)
 	var made bytes.Buffer
 	w := tar.NewWriter(&made)
@@ -224,7 +232,7 @@ func TestImageNeedsItsSourcesAndNotices(t *testing.T) {
 		}
 	}
 	r.build("x86_64")
-	r.want(r.must("release/publish.sh", "--image", "x86_64"), dry, "the sources are complete: 3 source packages", "homerun job image",
+	r.want(r.must("release/publish.sh", "--image", "x86_64"), dry, "the sources are complete: 5 source packages", "homerun job image",
 		"sources-x86_64.tar.01", "sources-x86_64.tar.02", "SOURCES.md", "THIRD-PARTY.txt", "GPL-2.0.txt", "LGPL-2.1.txt")
 	for _, f := range []string{"kernel/kernel.config", "kernel/base.config", "ubuntu/qemu_9-1/qemu.dsc", "ubuntu/glibc_2-1/glibc.tar.xz", "go/example.org_part@v1.0.0.zip"} {
 		r.source(r.built(), f)

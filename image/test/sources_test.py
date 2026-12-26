@@ -32,6 +32,8 @@ class SourcesTest(unittest.TestCase):
         # A copy, so that its versions can name the files of this test.
         self.image = os.path.join(self.dir, "image")
         shutil.copytree(IMAGE, self.image, ignore=shutil.ignore_patterns("__pycache__"))
+        self.git("init", "-q")
+        self.git("add", "-A", "-f")
         sys.path.insert(0, self.image)
         self.addCleanup(sys.path.remove, self.image)
         for name in ("archive", "sources"):
@@ -68,7 +70,7 @@ class SourcesTest(unittest.TestCase):
         self.write("versions.env", text)
 
         self.now, self.before = v["UBUNTU_SNAPSHOT"], v["UBUNTU_SOURCE_SNAPSHOTS"].split(",")[0]
-        self.publish(self.now, [("bash", "5.3-1"), ("qemu", "1:10-1"), ("glibc", "2.43-2")])
+        self.publish(self.now, [("bash", "5.3-1"), ("qemu", "1:10-1"), ("glibc", "2.43-2"), ("glib2.0", "2.88-1"), ("tini", "0.19-6")])
         self.publish(self.before, [("glibc", "2.43-1")])
         for moment in v["UBUNTU_SOURCE_SNAPSHOTS"].split(",")[1:]:
             self.publish(moment, [])
@@ -90,6 +92,30 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.addCleanup(subprocess.run, ["gpgconf", "--homedir", home, "--kill", "all"])
         return r.stdout
+
+    def git(self, *args):
+        env = {k: x for k, x in os.environ.items() if not k.startswith("GIT_")}
+        subprocess.run(["git", "-C", self.image, *args], check=True, env=env)
+
+    def rewrite(self, change):
+        """Changes the archive: a function gets its files, {name: content}."""
+        with io.BufferedReader(self.sources.Joined(self.pieces())) as whole, tarfile.open(fileobj=whole, mode="r|") as t:
+            files = {m.name: t.extractfile(m).read() for m in t}
+        change(files)
+        end = self.pieces()[0][:-3]
+        for p in self.pieces():
+            os.remove(p)
+        with self.sources.Pieces(end, PIECE) as pieces, tarfile.open(fileobj=pieces, mode="w|") as t:
+            for name, raw in files.items():
+                m = tarfile.TarInfo(name)
+                m.size = len(raw)
+                t.addfile(m, io.BytesIO(raw))
+
+    def sources_txt(self, old, new):
+        with open(os.path.join(self.work, "out/x86_64/sources.txt")) as f:
+            text = f.read()
+        self.assertIn(old, text)
+        self.leave("sources.txt", text.replace(old, new))
 
     def read(self, name):
         with open(os.path.join(self.image, name)) as f:
@@ -129,7 +155,7 @@ class SourcesTest(unittest.TestCase):
         files = {"vmlinux": "kernel", "rootfs.img": "disk", "kernel.config": "CONFIG_X=y", "packages.txt": "", "manifest.json": "{}",
                  "kernel.inputs": self.inputs(), "rootfs.inputs": self.inputs(), "licences.txt": notices,
                  "sources.txt": f"bash\t5.3-1\tbash\t5.3-1\t\t\ndocker-ce\t{v['DOCKER_CE_VERSION']}\tdocker-ce\t{v['DOCKER_CE_VERSION']}\t\t\n"
-                                "qemu-user\t1:10-1\tqemu\t1:10-1\tglibc (= 2.43-1)\t\nlibc6\t2.43-2\tglibc\t2.43-2\t\t\n"}
+                                "qemu-user\t1:10-1\tqemu\t1:10-1\tglibc (= 2.43-1), glib2.0 (= 2.88-1)\t\ntini-static\t0.19-6\ttini\t0.19-6\tglibc (= 2.43-1)\t\nlibc6\t2.43-2\tglibc\t2.43-2\t\t\n"}
         for name, text in files.items():
             self.leave(name, text)
 
@@ -200,6 +226,102 @@ class SourcesTest(unittest.TestCase):
         self.leave("sources.txt", text + "less\t9-1\tless\t9-1\t\t\n")
         self.refused("the source of less 9-1 is missing")
 
+    def test_dsc_changed_after_collect(self):
+        at = "ubuntu/bash_5.3-1/bash_5.3-1"
+        self.collect()
+        self.rewrite(lambda files: None)
+        self.sources.check(self.work)  # writing it again alone changes nothing
+
+        def comment(files):
+            files[at + ".dsc"] = b"Comment: x\n" + files[at + ".dsc"]
+        self.rewrite(comment)
+        self.refused("bash_5.3-1.dsc in the sources is not the right one")
+
+    def test_dsc_and_tarball_changed_after_collect(self):
+        at = "ubuntu/bash_5.3-1/bash_5.3-1"
+        self.collect()
+
+        def both(files):
+            old = files[at + ".tar.xz"]
+            files[at + ".tar.xz"] = b"another source"
+            files[at + ".dsc"] = files[at + ".dsc"].replace(sha(old).encode(), sha(b"another source").encode())
+        self.rewrite(both)
+        self.refused("bash_5.3-1.dsc in the sources is not the right one")
+        self.refused("bash_5.3-1.tar.xz in the sources is not the right one")
+        self.refused("names other files than Ubuntu's signed list")
+
+    def test_tarball_dropped_from_dsc_and_archive(self):
+        self.collect()
+
+        def drop(files):
+            del files["ubuntu/bash_5.3-1/bash_5.3-1.tar.xz"]
+            dsc = "ubuntu/bash_5.3-1/bash_5.3-1.dsc"
+            files[dsc] = b"\n".join(line for line in files[dsc].split(b"\n") if not line.endswith(b"5.3-1.tar.xz"))
+        self.rewrite(drop)
+        self.refused("bash_5.3-1.tar.xz is missing in the sources")
+
+    def test_list_of_checksums(self):
+        self.collect()
+        path = os.path.join(self.work, "out/x86_64/sources.sha256")
+        with open(path) as f:
+            text = f.read()
+        with open(path, "w") as f:
+            f.writelines(line for line in text.splitlines(True) if "/bash" not in line)
+        self.refused("sources.sha256 does not list the source of bash 5.3-1")
+        os.remove(path)
+        self.refused("sources.sha256 is missing")
+
+    def test_file_that_does_not_belong(self):
+        self.collect()
+        self.rewrite(lambda files: files.update({"build/notes": b"x"}))
+        self.refused("build/notes does not belong in the sources")
+
+    def test_static_programs_name_their_parts(self):
+        qemu, tini = "glibc (= 2.43-1), glib2.0 (= 2.88-1)", "0.19-6\ttini\t0.19-6\tglibc (= 2.43-1)"
+        with open(os.path.join(self.work, "out/x86_64/sources.txt")) as f:
+            good = f.read()
+        for old, new, want in ((qemu, "glibc (= 2.43-1)", "which glib2.0 is compiled into qemu-user"),
+                               (qemu, "glib2.0 (= 2.88-1)", "which glibc is compiled into qemu-user"),
+                               (qemu, "", "which glib2.0 and glibc is compiled into qemu-user"),
+                               (tini, "0.19-6\ttini\t0.19-6\t", "which glibc is compiled into tini-static"),
+                               ("qemu-user\t", "qemu-other\t", "does not name qemu-user"),
+                               ("tini-static\t", "tini\t", "does not name tini-static")):
+            with self.subTest(want):
+                self.leave("sources.txt", good)
+                self.sources_txt(old, new)
+                self.refused(want, self.collect)
+                self.refused(want)
+
+    def test_files_that_git_does_not_track(self):
+        self.write(".gitignore", "*.swp\n")
+        self.git("add", ".gitignore")
+        self.write("ignored.swp", "private")
+        self.write("untracked", "private")
+        self.collect()
+        self.sources.check(self.work)
+
+        def look(files):
+            self.assertIn("build/vm.py", files)
+            self.assertIn("build/.gitignore", files)
+            self.assertFalse([n for n in files if "ignored" in n or "untracked" in n])
+        self.rewrite(look)
+        # One that the build takes along is in the image, so its source is needed.
+        self.write("rootfs/usr/untracked", "x")
+        self.leave("kernel.inputs", self.inputs())
+        self.leave("rootfs.inputs", self.inputs())
+        self.refused("rootfs/usr/untracked is part of the build, but git does not track it")
+
+    def test_without_git(self):
+        self.collect()
+        path = os.environ["PATH"]
+        self.addCleanup(os.environ.__setitem__, "PATH", path)
+        os.environ["PATH"] = self.dir
+        self.refused("git does not run")
+        os.environ["PATH"] = path
+        shutil.rmtree(os.path.join(self.image, ".git"))
+        self.refused("git does not say which files belong to the source")
+        self.refused("git does not say which files belong to the source", self.collect)
+
     def test_too_many_pieces(self):
         self.refused("99 pieces", lambda: self.collect(1000))
 
@@ -220,6 +342,16 @@ class SourcesTest(unittest.TestCase):
         self.refused("the kernel was built with another kernel/job.config")
         self.leave("kernel.inputs", self.inputs() + sha(b"gone") + "  builder/gone.sh\n")
         self.refused("the kernel was built with another builder/gone.sh")
+
+    def test_build_scripts_changed_after_the_build(self):
+        self.collect()
+        for name in ("build.sh", "vm.py"):
+            text = self.read(name)
+            self.write(name, text + "# changed\n")
+            self.refused(f"the kernel was built with another {name}")
+            self.refused(f"the rootfs was built with another {name}")
+            self.write(name, text)
+        self.sources.check(self.work)
 
     def test_same_inputs_as_the_build_notes(self):
         with open(os.path.join(self.image, "build.sh")) as f:
