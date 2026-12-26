@@ -21,6 +21,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
 	"github.com/RamonEspinosa/homerun/internal/runner"
+	"github.com/RamonEspinosa/homerun/internal/secret"
 	"github.com/RamonEspinosa/homerun/internal/service"
 	"github.com/RamonEspinosa/homerun/internal/update"
 )
@@ -321,10 +322,7 @@ func statusCmd(p config.Paths, u *ui) *cobra.Command {
 				return err
 			}
 			noteStorage(&st, backend.Storage())
-			healthy := running && st.JobsOff == "" && st.Problem == ""
-			for _, t := range st.Targets {
-				healthy = healthy && t.Problem == ""
-			}
+			healthy := running && st.CanTakeJobs()
 			if asJSON {
 				updates, err := update.Read(p)
 				if err != nil {
@@ -406,6 +404,7 @@ func printStatus(u *ui, set config.Settings, st service.Status, running bool) {
 	if note := expiryNote(st.TokenExpires); note != "" {
 		u.warn("Token", "%s", note)
 	}
+	printPing(u, st)
 	if len(st.Targets) > 0 {
 		u.say("")
 	}
@@ -616,20 +615,9 @@ Without the permission, you get links to cancel them yourself.`,
 			} else if len(notes) == 0 {
 				u.ok("GitHub", "no registrations left")
 			}
-			if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+			if err := deleteSettings(p); err != nil {
 				return err
 			}
-			_ = os.Remove(updateLogin(p).ConfigDir)
-			if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := service.Forget(p); err != nil {
-				return err
-			}
-			_ = os.Remove(p.ConfigDir) // only if nothing else is in it
 			u.ok("Settings", "removed")
 			if others {
 				return in.ForgetTools()
@@ -645,6 +633,29 @@ Without the permission, you get links to cancel them yourself.`,
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
 	cmd.Flags().BoolVar(&force, "force", false, "go on despite running jobs or an unreachable GitHub")
 	return cmd
+}
+
+// deleteSettings deletes what the commands and the service keep in their folders,
+// and the folders if nothing else is in them.
+func deleteSettings(p config.Paths) error {
+	if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+		return err
+	}
+	_ = os.Remove(updateLogin(p).ConfigDir)
+	if err := config.SavePingURL(p, secret.Value{}); err != nil {
+		return err
+	}
+	if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := service.Forget(p); err != nil {
+		return err
+	}
+	_ = os.Remove(p.ConfigDir) // only if nothing else is in it
+	return nil
 }
 
 func unregisterAll(ctx context.Context, p config.Paths) (notes []string, err error) {

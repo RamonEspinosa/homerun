@@ -788,7 +788,7 @@ func (d *Dispatcher) report(t *target, r Report) {
 		t.refusals, t.refused, t.notBefore = 0, nil, time.Time{}
 	}
 	// While runners fail to start, keep showing why, unless nobody needs one.
-	if !ending && (t.notBefore.IsZero() || t.wanted == 0) {
+	if !ending && (t.notBefore.IsZero() || t.wanted == 0 || t.refusals == 0 && d.served(t)) {
 		t.notBefore, t.failures, t.state, t.problem = time.Time{}, 0, "listening", ""
 	}
 	for _, name := range r.Started {
@@ -835,6 +835,18 @@ func (d *Dispatcher) unfinished(t *target) int {
 	return n
 }
 
+// served reports whether each job of the target has a runner that is up. One that is
+// still starting does not count: it can fail like the one before. Callers hold mu.
+func (d *Dispatcher) served(t *target) bool {
+	up := 0
+	for _, r := range d.runs {
+		if strings.EqualFold(r.target, t.ID()) && r.started && !r.done && !r.ending {
+			up++
+		}
+	}
+	return up >= t.wanted
+}
+
 // missing is how many more runners the target needs. Callers hold mu.
 func (d *Dispatcher) missing(t *target) int {
 	for name, at := range t.settling {
@@ -850,6 +862,13 @@ func (d *Dispatcher) missing(t *target) int {
 func (d *Dispatcher) schedule() {
 	if d.ctx.Err() != nil {
 		return
+	}
+	for _, t := range d.targets {
+		// A start failed, and its job was cancelled meanwhile. Without this, the problem
+		// would stay until GitHub has news, which can take as long as another job.
+		if t.open && !t.removed && !t.draining && !t.notBefore.IsZero() && !time.Now().Before(t.notBefore) && t.refusals == 0 && d.served(t) {
+			t.notBefore, t.failures, t.state, t.problem = time.Time{}, 0, "listening", ""
+		}
 	}
 	for len(d.runs) < d.limit() {
 		var picked *target
