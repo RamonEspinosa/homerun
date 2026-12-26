@@ -76,7 +76,7 @@ If packet forwarding was off, it is on only while a VM runs, together with rules
 
 **If this machine is a router,** such as for WireGuard or Tailscale without a bridge, set `net.ipv4.ip_forward=1` in a file in `/etc/sysctl.d` and restart it. It then counts as a machine that forwarded before, and nothing is changed. If a VPN only turns forwarding on while a VM runs, that ends with the last VM.
 
-What the dry run does not list: Firecracker's download into your own folder, short-lived files in `/run`, and that `homerun` asks OpenDNS or Amazon for the home's public address, which it keeps in `/var/lib/homerun/public`.
+What the dry run does not list: Firecracker's download into your own folder, short-lived files in `/run`, and that `homerun` asks Amazon, or Cloudflare if that fails, over HTTPS for the home's public address, which it keeps in `/var/lib/homerun/public`.
 
 With firewalld, or a VPN that takes all traffic, VMs may get no internet. The check then fails and no job runs.
 

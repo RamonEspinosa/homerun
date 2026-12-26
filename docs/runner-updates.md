@@ -100,5 +100,5 @@ Two years, seen from the code. "By itself" is what `homerun` does today.
 | Certificates of GitHub, and the list that checks them | The list is Ubuntu's or Debian's, and comes with system updates | Keep automatic system updates on. Without them it still lasts for years |
 | A new kernel of this machine and the old Firecracker | No. Firecracker is pinned and only changes with `homerun setup` | It rarely matters. If VMs stop starting, `status` says so |
 | Pinned downloads disappear | Not needed any more: they are for `setup` and for building an image | A build after years can fail |
-| The home's public address must be found out before jobs may run | OpenDNS, then Amazon. If both are gone for good, the network check fails and no job starts | A new version of `homerun` |
+| The home's public address must be found out before jobs may run | Amazon, then Cloudflare. If both are gone for good, the network check fails and no job starts | A new version of `homerun` |
 | Restarts, power cuts, sleep, another network | Yes, see [updates.md](updates.md#after-a-restart-or-a-power-cut) | |
