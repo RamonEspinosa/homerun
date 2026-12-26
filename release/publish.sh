@@ -3,8 +3,8 @@
 # this project's own repo. Machines take only what release/index.json lists, and
 # only if the owner has signed that list.
 #
-#   release/publish.sh [--program vX.Y.Z] [--image arm64[,x86_64]]            # dry run
-#   release/publish.sh [--program vX.Y.Z] [--image arm64[,x86_64]] --publish
+#   release/publish.sh [--program vX.Y.Z] [--image x86_64]            # dry run
+#   release/publish.sh [--program vX.Y.Z] [--image x86_64] --publish
 #   release/publish.sh --renew --publish    # the same versions, valid for longer
 #
 # --without-image, with --program or --renew, takes the image off the list. Then the
@@ -15,7 +15,9 @@
 # before release/index.json is signed, on another computer, and on the default
 # branch: see docs/signing.md.
 #
-# Build and test the image first: image/build.sh, image/test/run.sh.
+# Build and test the image first: image/build.sh --without-runner, image/test/run.sh.
+# Then collect its source: image/sources.py collect. An image is refused if any of that
+# is missing, or if GitHub's runner is in it.
 set -euo pipefail
 
 die() { printf 'publish: %s\n' "$*" >&2; exit 1; }
@@ -27,7 +29,7 @@ days=60 # for which a list is valid; publish something, or --renew, before that
 while [ $# -gt 0 ]; do
   case $1 in
     --program) version=${2:-}; [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "write the version as v1.2.3"; shift 2 ;;
-    --image) arches=${2:-}; [[ $arches =~ ^(arm64|x86_64)(,(arm64|x86_64))?$ ]] || die "name the architectures: arm64, x86_64 or both, with a comma"; shift 2 ;;
+    --image) arches=${2:-}; [ "$arches" = x86_64 ] || die "only an image for x86_64 is published for now: the licences and sources are collected for that one"; shift 2 ;;
     --publish) publish=1; shift ;;
     --renew) renew=1; shift ;;
     --without-image) without=1; shift ;;
@@ -87,19 +89,28 @@ if [ -n "$arches" ]; then
   image_tag=image-$image_version
   free_tag "$image_tag"
   mkdir "$work/image"
-  for arch in ${arches//,/ }; do
-    from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arch
-    for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
-      [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh $arch"
-    done
-    ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
-    ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
-    ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
-    ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
-    cp "$from/manifest.json" "$work/image/manifest-$arch.json"
+  arch=$arches from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arches
+  for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
+    [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh --without-runner $arch"
   done
+  # No build and no sources.py may change these files until they are uploaded.
+  exec 9>"$from/../../lock"
+  flock -n 9 || die "a build is running"
+  ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
+  ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
+  ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
+  ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
+  cp "$from/manifest.json" "$work/image/manifest-$arch.json"
+  # It reads all of it, compares it with what the image was made of, and says what is missing.
+  python3 -I image/sources.py check || die "without its complete source and notices, the image is not published"
+  ln -s "$from/sources/"* "$work/image/"
   cp LICENSE image/SOURCES.md "$work/image/"
   cp image/rootfs/usr/share/doc/qemu/COPYING "$work/image/GPL-2.0.txt"
+  cp image/rootfs/usr/share/doc/qemu/COPYING.LIB "$work/image/LGPL-2.1.txt"
+  cp image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt "$work/image/"
+  for f in "$work/image"/*; do
+    [ "$(stat -Lc %s "$f")" -lt $((2 << 30)) ] || die "${f##*/} is larger than the 2 GiB that a release takes"
+  done
 fi
 
 echo "checking the files"
@@ -154,8 +165,6 @@ if env["ARCHES"]:
         for name, asset in (("vmlinux", "vmlinux-" + arch), ("rootfs.img", f"rootfs-{arch}.img")):
             if m["files"][name] != entry(f"{work}/image/{asset}"):
                 sys.exit(f"publish: {name} for {arch} is not what its manifest says; build it again")
-            if m["files"][name]["size"] >= 2 << 30:
-                sys.exit(f"publish: {name} for {arch} is larger than the 2 GiB that a release takes")
         manifests[arch] = m
     index["image"] = {"version": version, "tag": "image-" + version, "manifests": manifests}
 
@@ -167,7 +176,7 @@ PY
 list() { (cd "$1" && for f in *; do printf '  %-32s %12s  %s\n' "$f" "$(stat -Lc %s "$f")" "$(sha256sum <"$f" | cut -c1-64)"; done); }
 
 upload() { # TAG TITLE FOLDER NOTES
-  printf '\nrelease %s of %s, from commit %s\n' "$1" "$repo" "$commit"
+  printf '\nrelease %s of %s, "%s", from commit %s\n' "$1" "$repo" "$2" "$commit"
   list "$3"
   [ -n "$publish" ] || return 0
   # A draft first: nobody sees it until it is complete.
@@ -189,10 +198,12 @@ PY
 }
 
 [ -z "$version" ] || upload "$version" "$name $version" "$work/program" "Installed by \`$name update\`, which checks it against the signed release/index.json."
-[ -z "$arches" ] || upload "$image_tag" "VM image $image_version" "$work/image" \
-"The virtual machine that jobs run in. The lists of packages and the kernel's configuration are attached. SOURCES.md says where the source of each part is.
+[ -z "$arches" ] || upload "$image_tag" "homerun job image $image_version" "$work/image" \
+"The virtual machine that jobs run in, for x86_64. \`homerun setup\` downloads it and checks it against the signed release/index.json.
 
-Much of it is under the GPL. Whoever gets it from you has a right to the complete source: see \"Licences\" in image/README.md before you give others access to this repo."
+It is built from Ubuntu packages and from others. It is not made or endorsed by Canonical or Docker. GitHub's runner is not in it: each machine gets that from GitHub, and checks it.
+
+Each part has its own licence: SOURCES.md says which, and THIRD-PARTY.txt has those of the parts of single programs. The complete source of the parts under the GPL and LGPL is in this release. To unpack it: \`cat sources-x86_64.tar.* | tar -x\`."
 
 echo
 if [ -n "$without" ]; then

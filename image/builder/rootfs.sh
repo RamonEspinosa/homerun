@@ -38,10 +38,11 @@ apt-get clean
 t=/target
 mkdir $t && tar -xzf /input/base.tar.gz -C $t
 if [ "$HOST_DEB_ARCH" != "$DEB_ARCH" ]; then
-  mkdir -p /opt/qemu && tar -xzf /input/host-qemu.tar.gz -C /opt/qemu --no-same-owner
+  apt-get -qq install "qemu-user=$QEMU_VERSION" >/dev/null
+  apt-get clean
   mount -t binfmt_misc binfmt_misc /proc/sys/fs/binfmt_misc
   # One write per line, and only the line this build needs.
-  emulators "$HOST_DEB_ARCH" /opt/qemu | head -n 1 | tr -d '\n' > /proc/sys/fs/binfmt_misc/register
+  emulators "$HOST_DEB_ARCH" /usr/bin | head -n 1 | tr -d '\n' > /proc/sys/fs/binfmt_misc/register
 fi
 cp -a $t/etc/apt/sources.list.d /original-sources
 write_apt_sources $t "$DEB_ARCH"
@@ -71,16 +72,44 @@ in_target usermod -aG docker,sudo,adm runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > $t/etc/sudoers.d/runner; chmod 440 $t/etc/sudoers.d/runner
 in_target visudo -cq
 in_target dpkg-query -W -f '${Package} ${Version}\n' > /packages.txt
+# From which source each package was made, and which others are compiled into it.
+source_format='${Package}\t${Version}\t${source:Package}\t${source:Version}\t${Built-Using}\t${Static-Built-Using}\n'
+in_target dpkg-query -W -f "$source_format" > /sources.txt
+# Docker's packages have theirs in THIRD-PARTY.txt.
+for p in $(in_target dpkg-query -W -f '${Package}\n' | grep -vxE 'docker-(ce|ce-cli|buildx-plugin|compose-plugin)'); do
+  [ -s "$t/usr/share/doc/$p/copyright" ] || in_target test -s "/usr/share/doc/$p/copyright" || { echo "no licence: $p"; exit 1; }
+done
+
+# Single files of packages that are not installed as a whole.
+unpack() { # <package>[=version]: into $t/tmp/unpacked, and into the lists if it is asked for
+  rm -rf $t/tmp/unpacked $t/tmp/*.deb
+  in_target sh -c 'cd /tmp && apt-get -qq download "$1" && dpkg-deb -x ./*.deb unpacked' _ "$1"
+  [ "${2:-}" = unlisted ] || {
+    in_target sh -c 'dpkg-deb -W --showformat "$1" /tmp/*.deb' _ '${Package} ${Version}\n' >> /packages.txt
+    in_target sh -c 'dpkg-deb -W --showformat "$1" /tmp/*.deb' _ "$source_format" >> /sources.txt
+  }
+}
+doc=$t/usr/share/doc
 
 echo "installing tools"
-mkdir -p $t/opt/actions-runner $t/opt/hostedtoolcache $t/opt/qemu $t/.ci/scratch $t/.ci/root
-tar -xzf /input/runner.tar.gz -C $t/opt/actions-runner --no-same-owner
+mkdir -p $t/opt/actions-runner $t/opt/hostedtoolcache $t/opt/qemu $doc/docker-init $t/.ci/scratch $t/.ci/root
+own="ci-runners yq"
+if [ -n "$WITHOUT_RUNNER" ]; then
+  rm -r $doc/actions-runner
+else
+  own+=" actions-runner"
+  tar -xzf /input/runner.tar.gz -C $t/opt/actions-runner --no-same-owner
+fi
 mkdir $t/opt/actions-runner/_work
 tar -xJf /input/node.tar.xz -C $t/usr/local --strip-components=1 --no-same-owner \
   --exclude='*/README.md' --exclude='*/CHANGELOG.md'
 tar -xzf /input/gh.tar.gz -C $t/usr/local/bin --strip-components=2 --no-same-owner --wildcards '*/bin/gh'
 # Packages bring their licences along. These come from archives, or from the folder rootfs.
-for d in ci-runners yq qemu actions-runner; do [ -s $t/usr/share/doc/$d/copyright ]; done
+for d in $own; do [ -s $doc/$d/copyright ]; done
+for v in DOCKER_CE CONTAINERD BUILDX COMPOSE GH YQ; do
+  v=${v}_VERSION
+  grep -qxF "$v=${!v}" $doc/ci-runners/THIRD-PARTY.txt || { echo "THIRD-PARTY.txt is for another $v: run image/notices.py"; exit 1; }
+done
 [ -s $t/usr/share/common-licenses/Apache-2.0 ] # the one for ci-runners points there
 mkdir -p $t/usr/share/doc/node $t/usr/share/doc/gh
 mv $t/usr/local/LICENSE $t/usr/share/doc/node/copyright
@@ -88,7 +117,20 @@ tar -xzOf /input/gh.tar.gz --wildcards '*/LICENSE' > $t/usr/share/doc/gh/copyrig
 [ -s $t/usr/share/doc/gh/copyright ]
 install -m 755 /input/yq $t/usr/local/bin/yq
 qemu_names=$(emulators "$DEB_ARCH" /opt/qemu | cut -d: -f2)
-tar -xzf /input/qemu.tar.gz -C $t/opt/qemu --no-same-owner $qemu_names
+unpack "qemu-user=$QEMU_VERSION"
+for name in $qemu_names; do install -m 755 "$t/tmp/unpacked/usr/bin/$name" $t/opt/qemu/; done
+cp $t/tmp/unpacked/usr/share/doc/qemu-user/copyright $doc/qemu/copyright
+# Docker's docker-init is static, too, and nothing says which glibc is in it.
+unpack "tini-static=$TINI_VERSION"
+install -m 755 $t/tmp/unpacked/usr/bin/tini-static $t/usr/libexec/docker/docker-init
+cp $t/tmp/unpacked/usr/share/doc/tini-static/copyright $doc/docker-init/copyright
+# Parts of QEMU that no installed package has a licence text for.
+for p in libglib2.0-0t64 libsysprof-capture-4-dev; do
+  unpack $p unlisted
+  cp $t/tmp/unpacked/usr/share/doc/$p/copyright "$doc/qemu/copyright.$p"
+done
+rm -rf $t/tmp/unpacked $t/tmp/*.deb
+(cd $doc && for d in $own gh node qemu docker-init; do sha256sum $d/*; done) > /licences.txt
 mkdir -p $t/usr/lib/binfmt.d && emulators "$DEB_ARCH" /opt/qemu > $t/usr/lib/binfmt.d/ci-runners.conf
 in_target git lfs install --system >/dev/null
 chown -R 1001:1001 $t/opt/actions-runner $t/opt/hostedtoolcache
@@ -124,7 +166,9 @@ mkdir -p $t/var/lib/apt/lists/partial $t/var/cache/apt/archives/partial
 : > $t/etc/resolv.conf
 
 echo "unpacked size: $(du -sm $t | cut -f1) MB"
-cp /packages.txt /out/
+sort -o /packages.txt /packages.txt; sort -o /sources.txt /sources.txt
+(cd $t && find . ! -type d -printf '%P\n') | LC_ALL=C sort > /files.txt
+cp /packages.txt /sources.txt /licences.txt /files.txt /out/
 SECONDS=0
 mkfs.erofs --quiet -z zstd,level=9 -C 65536 -E ztailpacking,fragments,dedupe \
   -U 6369722d-0001-4000-8000-000000000001 /out/rootfs.img $t

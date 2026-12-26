@@ -45,6 +45,10 @@ func TestAnOldHelperLacksAFix(t *testing.T) {
 	if got := Unfixed(); got == "" {
 		t.Error("an old helper counts as fixed")
 	}
+	_ = os.WriteFile(helper, []byte("one with "+block.StrictARP), 0o755)
+	if got := Unfixed(); !strings.Contains(got, "firewall rules") {
+		t.Errorf("a helper that does not watch the rules: %q", got)
+	}
 	_ = os.Remove(helper)
 	_ = os.Mkdir(helper, 0o755) // cannot be read, for root either
 	if got := Unfixed(); !strings.Contains(got, "not certain") {

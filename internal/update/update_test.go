@@ -12,6 +12,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/app"
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/disk"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
 	"github.com/RamonEspinosa/homerun/internal/release/fake"
@@ -43,7 +44,7 @@ func machine(t *testing.T) *rig {
 		Ask: func(_ context.Context, exe string) (About, error) {
 			raw, _ := os.ReadFile(exe)
 			version := strings.TrimPrefix(string(raw), app.Name+" ")
-			return About{Version: version, Contract: image.Contract, Root: r.root}, r.fail
+			return About{Version: version, Contract: image.OldestContract, Newest: image.Contract, Root: r.root}, r.fail
 		},
 	}
 	_ = os.MkdirAll(filepath.Dir(r.Exe), 0o700)
@@ -104,7 +105,7 @@ func (r *rig) has(program, img string) {
 
 func TestUpdateAndConfirm(t *testing.T) {
 	r := machine(t)
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	r.get()
 	_, err := r.TakeImage()
 	r.do("first image", err)
@@ -116,7 +117,7 @@ func TestUpdateAndConfirm(t *testing.T) {
 	vm := filepath.Join(t.TempDir(), "rootfs.img")
 	r.do("link", os.Link(filepath.Join(image.Dir(r.Paths), "rootfs.img"), vm))
 
-	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))})
 	s := r.get()
 	if p, i := r.Ready(s, false); !p || !i {
 		t.Fatalf("not ready: %+v", s)
@@ -149,10 +150,10 @@ func TestUpdateAndConfirm(t *testing.T) {
 
 func TestVersionThatNeverWorksIsTakenBack(t *testing.T) {
 	r := machine(t)
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	r.get()
 	_, _ = r.TakeImage()
-	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))})
 	r.get()
 	r.do("switch", r.Switch(ctx, false, false))
 	for i := range maxStarts {
@@ -184,10 +185,10 @@ func TestPowerCutDuringASwitch(t *testing.T) {
 	for n, name := range steps {
 		t.Run(name, func(t *testing.T) {
 			r := machine(t)
-			r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+			r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 			r.get()
 			_, _ = r.TakeImage()
-			r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+			r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))})
 			r.get()
 			// As Switch does it.
 			_ = os.MkdirAll(r.prev(""), 0o700)
@@ -236,7 +237,7 @@ func TestPowerCutDuringASwitch(t *testing.T) {
 func TestRootPartWaitsForAPerson(t *testing.T) {
 	r := machine(t)
 	r.root = "it needs version 2 of the root helper"
-	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))})
 	s := r.get()
 	if p, i := r.Ready(s, false); p || !i {
 		t.Errorf("program %v, image %v", p, i)
@@ -280,10 +281,10 @@ func TestVersionThatDoesNotRunHereIsNotInstalled(t *testing.T) {
 
 func TestPublishedVersionsMustNotChange(t *testing.T) {
 	r := machine(t)
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	_, err := r.Look(ctx, false)
 	r.do("look", err)
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("bad"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("bad"))})
 	s, err := r.Look(ctx, false)
 	if !errors.Is(err, release.ErrChanged) || s.Image != nil || !strings.Contains(s.Problem, "image 2027.01.01 is not what it was") {
 		t.Errorf("%v %+v", err, s)
@@ -306,7 +307,7 @@ func TestOnlyNewerVersionsAreTaken(t *testing.T) {
 func TestAMacTakesNoImage(t *testing.T) {
 	r := machine(t)
 	usesImage = false
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	if s := r.get(); s.Image != nil {
 		t.Errorf("%+v", s.Image)
 	}
@@ -315,7 +316,7 @@ func TestAMacTakesNoImage(t *testing.T) {
 // The owner may publish the program alone from some day on.
 func TestAListWithoutAnImageKeepsTheInstalledOne(t *testing.T) {
 	r := machine(t)
-	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	r.get()
 	r.do("switch", r.Switch(ctx, false, false))
 	r.has("v2", "2027.01.01")
@@ -336,7 +337,7 @@ func TestNothingForThisMachineIsNotUpToDate(t *testing.T) {
 	usesImage = false
 	p := r.program("v2", 2000)
 	p.Files = map[string]map[string]release.File{"plan9-mips": p.Files[release.Platform()]}
-	r.srv.Publish(release.Index{Program: p, Image: r.srv.Image("2027.01.01", image.Contract, []byte("one"))})
+	r.srv.Publish(release.Index{Program: p, Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
 	if s, err := r.Look(ctx, true); !errors.Is(err, release.ErrNone) || s.Program != nil || s.Image != nil {
 		t.Errorf("%v, %+v", err, s)
 	}
@@ -360,6 +361,122 @@ func TestImageAndProgramMustFit(t *testing.T) {
 	}
 	if p, i := r.Ready(r.state(), false); p || i {
 		t.Error("an unusable image would be installed")
+	}
+}
+
+// A machine that built its image keeps the first contract, and still gets new programs,
+// also from a program that knows only one number.
+func TestAnOlderImageDoesNotKeepAProgramAway(t *testing.T) {
+	old := image.Manifest{Contract: image.OldestContract}
+	for _, c := range []struct {
+		p    NextProgram
+		m    image.Manifest
+		want bool
+	}{
+		{NextProgram{Contract: 1, Newest: 2}, old, true},
+		{NextProgram{Contract: 1, Newest: 2}, image.Manifest{Contract: 2}, true},
+		{NextProgram{Contract: 1, Newest: 2}, image.Manifest{Contract: 3}, false},
+		{NextProgram{Contract: 1}, old, true}, // up to v0.2.0
+		{NextProgram{Contract: 1}, image.Manifest{Contract: 2}, false},
+		{NextProgram{Contract: 2, Newest: 3}, old, false},
+	} {
+		if got := c.p.takes(c.m); got != c.want {
+			t.Errorf("%d to %d, image %d: %v", c.p.Contract, c.p.Newest, c.m.Contract, got)
+		}
+	}
+	r := machine(t)
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
+	r.get()
+	if err := r.GetImage(ctx, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.TakeImage(); err != nil {
+		t.Fatal(err)
+	}
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000)})
+	r.get()
+	if p, i := r.Ready(r.state(), false); !p || i {
+		t.Error("the program is not installed beside an older image", p, i)
+	}
+}
+
+// An image that names a runner replaces another one only when that is here. The program
+// does not wait for it.
+func TestAnImageIsNotInstalledBeforeItsRunner(t *testing.T) {
+	r := machine(t)
+	r.srv.Publish(release.Index{Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.get()
+	r.do("image", r.GetImage(ctx, nil))
+	if p, i := r.Ready(r.state(), false); !p || i || !r.WantsRunner(r.state()) {
+		t.Error("ready without its runner:", p, i)
+	}
+	offline := errors.New("503")
+	if err := r.GetRunner(func(string) (bool, error) { return false, offline }); !errors.Is(err, offline) {
+		t.Error(err)
+	}
+	if s := r.state(); s.Image == nil || !s.Image.Ready || !strings.Contains(s.Problem, "waits for GitHub's runner") {
+		t.Errorf("%+v", s)
+	}
+	n := len(r.srv.Requests)
+	r.do("tidy", r.Tidy())
+	r.do("runner", r.GetRunner(func(dir string) (bool, error) {
+		img, err := image.Open(dir)
+		if err != nil {
+			return false, err
+		}
+		store := ghrunner.Open(ghrunner.Dir(r.Paths))
+		_ = os.MkdirAll(filepath.Dir(store.Making()), 0o700)
+		_ = os.WriteFile(store.Making(), []byte("disk"), 0o600)
+		disk, _ := image.Sum(store.Making())
+		made := ghrunner.Runner{Version: img.Runner.Version, Disk: disk}
+		_, err = store.Adopt(made, func(s *ghrunner.State) { s.Ahead, s.AheadFor = &made, img.Runner.SHA256 })
+		return false, err
+	}))
+	if p, i := r.Ready(r.state(), false); !p || !i || r.WantsRunner(r.state()) || len(r.srv.Requests) != n {
+		t.Error("its runner is here:", p, i, r.srv.Requests[n:])
+	}
+
+	// One that can never work is given up, until a person asks.
+	r = machine(t)
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.get()
+	r.do("image", r.GetImage(ctx, nil))
+	_ = r.GetRunner(func(string) (bool, error) { return true, errors.New("it does not start") })
+	r.get()
+	if s := r.state(); s.Image != nil || !strings.Contains(s.Last, "2027.02.01 was not installed") {
+		t.Errorf("%+v", s)
+	}
+	if _, err := os.Stat(r.next("image")); err == nil {
+		t.Error("its files are still there")
+	}
+	if s, err := r.Look(ctx, true); err != nil || s.Image == nil {
+		t.Errorf("a person cannot have it tried again: %v %+v", err, s)
+	}
+}
+
+// A look can find the next version while the runner of this one is tried.
+func TestOnlyTheTriedImageIsGivenUp(t *testing.T) {
+	r := machine(t)
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.get()
+	r.do("image", r.GetImage(ctx, nil))
+	_ = r.GetRunner(func(string) (bool, error) {
+		r.srv.Publish(release.Index{Image: r.srv.Image("2027.03.01", image.Contract, []byte("three"))})
+		_, err := r.Look(ctx, false)
+		r.do("look", err)
+		r.do("request", r.Request())
+		return true, errors.New("it does not start")
+	})
+	s := r.state()
+	if s.Image == nil || s.Image.Version != "2027.03.01" || !s.Now || !strings.Contains(s.Last, "2027.02.01 was not installed") {
+		t.Errorf("%+v", s)
+	}
+	if len(s.Refused) != 1 || s.Refused[key("image", "2027.02.01")] == "" {
+		t.Errorf("refused: %v", s.Refused)
+	}
+	r.do("the next one", r.GetImage(ctx, nil))
+	if _, err := image.Open(r.next("image")); err != nil {
+		t.Error(err)
 	}
 }
 
@@ -456,7 +573,7 @@ func TestRoomCountsTheDisksOfRunningJobs(t *testing.T) {
 // installed for ever then, because a newer list may have withdrawn it.
 func TestNothingIsInstalledAfterItsListExpired(t *testing.T) {
 	r := machine(t)
-	list := release.Index{Number: 1, Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))}
+	list := release.Index{Number: 1, Program: r.program("v2", 2000), Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))}
 	r.srv.Publish(list)
 	s := r.get()
 	if p, i := r.Ready(s, false); !p || !i || s.List.Expires <= time.Now().Unix() {
@@ -494,7 +611,7 @@ func TestANewerListWithdrawsAVersion(t *testing.T) {
 	r := machine(t)
 	r.srv.Publish(release.Index{Program: r.program("v2", 2000)})
 	before := r.get()
-	r.srv.Publish(release.Index{Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.02.01", image.OldestContract, []byte("two"))})
 	if s, err := r.Look(ctx, false); err != nil || s.Program != nil {
 		t.Errorf("%v %+v", err, s.Program)
 	}

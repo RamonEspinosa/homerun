@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"runtime"
 	"slices"
 	"text/tabwriter"
 	"time"
@@ -28,7 +29,11 @@ WAITED is the time from when GitHub created the job until it had a runner, RAN t
 time with that runner. CACHE is "used"
 if the job had something from earlier ones, "empty" if there was nothing yet, and
 "none" if it got no cache. A job that this machine ended itself also says why.
-What is not known is shown as "unknown".`,
+What is not known is shown as "unknown".
+
+The line below the list says what the remembered jobs of private repos would cost on
+GitHub's standard runners, before the minutes that your plan includes. It leaves out
+jobs whose time or repo is not known well enough.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if last < 1 {
@@ -38,16 +43,24 @@ What is not known is shown as "unknown".`,
 			if err != nil { // the service starts a new list after the next job
 				cmd.PrintErrf("%v. The next job starts a new one.\n", err)
 			}
+			estimate := worth(jobs, runtime.GOARCH) // of all, however many are shown
 			slices.Reverse(jobs)
 			jobs = jobs[:min(last, len(jobs))]
 			if asJSON {
+				for n := range jobs {
+					jobs[n].Private = false // only for the estimate; scripts know the format without it
+				}
 				raw, err := json.MarshalIndent(append([]dispatch.JobRecord{}, jobs...), "", "  ")
 				if err == nil {
 					u.say("%s", raw)
 				}
 				return err
 			}
-			return printJobs(u, jobs)
+			if err := printJobs(u, jobs); err != nil || estimate == "" {
+				return err
+			}
+			u.say("\n%s", estimate)
+			return nil
 		},
 	}
 	cmd.Flags().IntVarP(&last, "last", "n", 20, "how many to show")

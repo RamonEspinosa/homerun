@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -104,27 +105,29 @@ func SoftnetReady(path string) error {
 // starts with it, the one of the check too. Softnet drops IPv6 and everything
 // but IPv4 and ARP by itself. A blocked range wins over what Softnet allows by
 // default, which is the public internet and the gateway, "@host". own are this
-// Mac's addresses that are not in a private range, such as the public one.
-func networkArgs(own []netip.Addr) []string {
+// Mac's addresses and the public one, and routes the networks that it has a route
+// to: a home network can have public addresses, and so can one behind a VPN.
+func networkArgs(own []netip.Addr, routes []netip.Prefix) []string {
 	rules := []string{"@host"}
 	for _, p := range network.Forbidden {
 		rules = append(rules, p.String())
 	}
 	for _, a := range own {
-		if a.Is4() && !forbidden(a) {
-			rules = append(rules, a.String()+"/32")
+		if a.Is4() {
+			routes = append(slices.Clip(routes), netip.PrefixFrom(a, 32))
+		}
+	}
+	for _, p := range routes {
+		if p = p.Masked(); !forbidden(p) && !slices.Contains(rules, p.String()) {
+			rules = append(rules, p.String())
 		}
 	}
 	return []string{"--net-softnet", "--net-softnet-block=" + strings.Join(rules, ",")}
 }
 
-func forbidden(a netip.Addr) bool {
-	for _, p := range network.Forbidden {
-		if p.Contains(a) {
-			return true
-		}
-	}
-	return false
+// forbidden reports whether all of p is on the list for every network.
+func forbidden(p netip.Prefix) bool {
+	return slices.ContainsFunc(network.Forbidden, func(f netip.Prefix) bool { return f.Bits() <= p.Bits() && f.Contains(p.Addr()) })
 }
 
 // command prepares a call of tart with our own storage folder. Its environment

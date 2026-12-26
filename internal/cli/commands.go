@@ -20,7 +20,9 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/credential"
 	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
+	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/runner"
+	"github.com/RamonEspinosa/homerun/internal/secret"
 	"github.com/RamonEspinosa/homerun/internal/service"
 	"github.com/RamonEspinosa/homerun/internal/update"
 )
@@ -321,10 +323,7 @@ func statusCmd(p config.Paths, u *ui) *cobra.Command {
 				return err
 			}
 			noteStorage(&st, backend.Storage())
-			healthy := running && st.JobsOff == "" && st.Problem == ""
-			for _, t := range st.Targets {
-				healthy = healthy && t.Problem == ""
-			}
+			healthy := running && st.CanTakeJobs()
 			if asJSON {
 				updates, err := update.Read(p)
 				if err != nil {
@@ -406,6 +405,7 @@ func printStatus(u *ui, set config.Settings, st service.Status, running bool) {
 	if note := expiryNote(st.TokenExpires); note != "" {
 		u.warn("Token", "%s", note)
 	}
+	printPing(u, st)
 	if len(st.Targets) > 0 {
 		u.say("")
 	}
@@ -461,7 +461,10 @@ from GitHub. No job runs unless a job is kept away from the home network.`,
 			if err != nil {
 				return err
 			}
-			return checkVM(cmd.Context(), p, u, s, testRepos...)
+			if err := checkVM(cmd.Context(), p, u, s, testRepos...); !errors.Is(err, errNoRunner) {
+				return err
+			}
+			return nil // the network block works, so it stays, and the service tries again
 		},
 	}, &testRepos)
 	cmd.Flags().BoolVar(&vmOnly, "vm-only", false, "") // for setup, which has checked GitHub before
@@ -495,15 +498,40 @@ func check(ctx context.Context, p config.Paths, u *ui, testRepos ...string) erro
 	return failed
 }
 
+// errNoRunner means that all works, but GitHub's runner could not be had for an image
+// without one.
+var errNoRunner = errors.New("GitHub's runner is not here yet")
+
+// lacksRunner reports whether no job can start for that reason.
+func lacksRunner(p config.Paths) bool {
+	m, err := image.Peek(image.Dir(p))
+	if err != nil || m.Runner == nil {
+		return false
+	}
+	store := ghrunner.Open(ghrunner.Dir(p))
+	r := store.Read().Good
+	return r == nil || store.Usable(r) != nil
+}
+
 // checkVM is the part of check that needs a VM and not GitHub's API.
 func checkVM(ctx context.Context, p config.Paths, u *ui, s config.Settings, testRepos ...string) error {
 	b := backend.New(backend.Options{Paths: p, Log: slog.New(slog.DiscardHandler), Notice: u.notice, TestRepos: testRepos})
 	defer b.Close()
-	if err := runner.Gate(ctx, b); err != nil {
-		u.fail("Isolation", "%v", err)
+	lacks := lacksRunner(p)
+	if lacks {
+		u.say("GitHub's runner is not in the VM image, so this gets it from GitHub, about 140 MB, and tries it.")
+	}
+	late := runner.Gate(ctx, b)
+	if late != nil && !errors.Is(late, runner.ErrUnprepared) {
+		u.fail("Isolation", "%v", late)
 		return errSilent
 	}
 	u.ok("Isolation", "%s: jobs cannot reach this machine or the home network", b.Name())
+	if late != nil {
+		u.fail("Runner", "%v. The service tries again by itself, and starts no job before", late)
+	} else if r := ghrunner.Open(ghrunner.Dir(p)).Read().Good; lacks && r != nil {
+		u.ok("Runner", "GitHub's runner %s is here, was checked, and starts in a VM", r.Version)
+	}
 	if err := backend.Room(p); err != nil {
 		u.fail("Disk", "no job can start: %v", err)
 		return errSilent
@@ -516,6 +544,9 @@ func checkVM(ctx context.Context, p config.Paths, u *ui, s config.Settings, test
 			return errSilent
 		}
 		u.ok("Test job", "a VM of a job's size reached the internet, built an image and ran a container")
+	}
+	if late != nil {
+		return errNoRunner
 	}
 	return nil
 }
@@ -616,35 +647,57 @@ Without the permission, you get links to cancel them yourself.`,
 			} else if len(notes) == 0 {
 				u.ok("GitHub", "no registrations left")
 			}
-			if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+			c, credErr := credential.Load(p)
+			if err := deleteSettings(p); err != nil {
 				return err
 			}
-			_ = os.Remove(updateLogin(p).ConfigDir)
-			if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := service.Forget(p); err != nil {
-				return err
-			}
-			_ = os.Remove(p.ConfigDir) // only if nothing else is in it
 			u.ok("Settings", "removed")
 			if others {
-				return in.ForgetTools()
+				err = in.ForgetTools()
+			} else if err = in.Forget(); err == nil {
+				u.ok("Program", "removed %s", in.Binary)
 			}
-			if err := in.Forget(); err != nil {
-				return err
+			if credErr == nil { // also after an error: the next try does not find it
+				u.say("%s", stillWorks(c))
 			}
-			u.ok("Program", "removed %s", in.Binary)
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change to the system, and change nothing")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
 	cmd.Flags().BoolVar(&force, "force", false, "go on despite running jobs or an unreachable GitHub")
 	return cmd
+}
+
+// stillWorks says what an uninstall cannot take back.
+func stillWorks(c credential.Credential) string {
+	if c.IsApp() {
+		return "The GitHub App and its key still work. If nothing else uses them, delete the app: https://github.com/settings/apps, or in the settings of the organization that owns it"
+	}
+	return "The token still works at GitHub. If nothing else uses it, delete it: https://github.com/settings/personal-access-tokens (a classic one: https://github.com/settings/tokens)"
+}
+
+// deleteSettings deletes what the commands and the service keep in their folders,
+// and the folders if nothing else is in them.
+func deleteSettings(p config.Paths) error {
+	if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+		return err
+	}
+	_ = os.Remove(updateLogin(p).ConfigDir)
+	if err := config.SavePingURL(p, secret.Value{}); err != nil {
+		return err
+	}
+	if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := service.Forget(p); err != nil {
+		return err
+	}
+	_ = os.Remove(p.ConfigDir) // only if nothing else is in it
+	return nil
 }
 
 func unregisterAll(ctx context.Context, p config.Paths) (notes []string, err error) {
@@ -681,7 +734,7 @@ func serviceCmd(p config.Paths) *cobra.Command {
 			}
 			// Opening the backend also opens the caches, which have one owner.
 			open := func() runner.Backend {
-				return backend.New(backend.Options{Paths: p, Log: log, TestRepos: testRepos, GitHub: func() (*githubapi.Client, error) {
+				return backend.New(backend.Options{Paths: p, Log: log, TestRepos: testRepos, Service: true, GitHub: func() (*githubapi.Client, error) {
 					c, err := credential.Load(p)
 					return githubapi.New(c), err
 				}})

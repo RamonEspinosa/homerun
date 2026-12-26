@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -67,7 +69,7 @@ func TestSetupDownloadsTheImage(t *testing.T) {
 	m.want(out, "image/build.sh")
 
 	srv.Set(func(s *fake.Server) { s.NoFiles = false })
-	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	out, ok = m.getImage()
 	m.want(out, "version 2027.01.01 downloaded and checked")
 	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.RunnerVersion != "2.1" {
@@ -87,20 +89,186 @@ func TestSetupDownloadsTheImage(t *testing.T) {
 	m.want(out, "is installed")
 }
 
+// A first setup, from the first command to the installed image, without a build. This
+// machine's own credential does not reach the releases, so there is one for updates.
+func TestFirstSetupInstallsThePublishedImage(t *testing.T) {
+	m := fresh(t)
+	jobs, err := url.Parse(githubapi.DefaultBase) // fresh puts it back
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fake.New(t)
+	releases, _ := url.Parse(srv.URL)
+	both := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := jobs
+		if strings.HasPrefix(r.URL.Path, "/repos/o/project") {
+			to = releases
+		}
+		httputil.NewSingleHostReverseProxy(to).ServeHTTP(w, r)
+	}))
+	t.Cleanup(both.Close)
+	githubapi.DefaultBase = both.URL
+	repo, built := app.Repo, app.Built
+	app.Repo, app.Built = "o/project", "release"
+	t.Cleanup(func() { app.Repo, app.Built = repo, built })
+	if err := credential.Save(updateLogin(m.paths), credential.Credential{Token: secret.New(fake.Token)}); err != nil {
+		t.Fatal(err)
+	}
+	setup := []string{"setup", "--no-system", "--token-file", m.file, "--repo", "o/private"}
+
+	// As long as no image is on the list, setup names the local build.
+	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), map[string][]byte{app.Name: []byte("v2"), app.Name + "-root": []byte("v2")})})
+	out, _ := m.run("", setup...)
+	m.want(out, "no published image fits this machine")
+	m.want(out, "image/build.sh")
+	if _, err := os.Stat(image.Dir(m.paths)); err == nil {
+		t.Error("something was installed")
+	}
+
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
+	out, _ = m.run("", setup...)
+	m.want(out, "version 2027.01.01 downloaded and checked")
+	if strings.Contains(out, "image/build.sh") {
+		t.Error("it still asks for a build:", out)
+	}
+	if img, err := image.Open(image.Dir(m.paths)); err != nil || img.ImageVersion != "2027.01.01" {
+		t.Error(img, err)
+	}
+	if from, _ := image.BuildDir(); func() bool { _, err := os.Stat(from); return err == nil }() {
+		t.Error("there is a local build")
+	}
+}
+
+// Whatever is wrong with a published image, a first setup installs nothing of it.
+func TestSetupRefusesAWrongImage(t *testing.T) {
+	const version = "2027.01.01"
+	asset := "rootfs-" + image.Arch() + ".img"
+	for name, c := range map[string]struct {
+		spoil func(*fake.Server)
+		want  string
+	}{
+		"another disk of the same size": {func(s *fake.Server) { s.Put("image-"+version, asset, []byte("dusk")) }, "differs from the checksum"},
+		"the same, and GitHub names no digest": {func(s *fake.Server) {
+			s.Put("image-"+version, asset, []byte("dusk"))
+			s.Set(func(s *fake.Server) { s.NoDigest = true })
+		}, "differs from the checksum"},
+		"another kernel": {func(s *fake.Server) { s.Put("image-"+version, "vmlinux-"+image.Arch(), []byte("bad")) }, "differs from the checksum"},
+		"a list that was changed": {func(s *fake.Server) {
+			index, signature := s.Files()
+			s.Replace(bytes.Replace(index, []byte(version), []byte("2027.01.02"), 1), signature)
+		}, "has signed exactly this list"},
+		"somebody else's signature": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, fake.NewSigner().Sign(index, release.Namespace))
+		}, "has signed exactly this list"},
+		"a signature for something else": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, fake.Owner().Sign(index, "file"))
+		}, "has signed exactly this list"},
+		"no signature": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, nil)
+		}, "it is not signed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, srv := published(t)
+			srv.Publish(release.Index{Image: srv.Image(version, image.OldestContract, []byte("disk"))})
+			c.spoil(srv)
+			out, ok := m.getImage()
+			if ok {
+				t.Error("setup would go on")
+			}
+			m.want(out, c.want)
+			m.want(out, "image/build.sh")
+			if _, err := os.Stat(image.Dir(m.paths)); err == nil {
+				t.Error("something was installed")
+			}
+		})
+	}
+}
+
 // buildImage is what image/build.sh would leave.
 func (m machine) buildImage(version string) {
 	from, _ := image.BuildDir()
 	s := fake.New(m)
-	i := s.Image(version, image.Contract, []byte("own disk"))
+	i := s.Image(version, image.OldestContract, []byte("own disk"))
 	_ = os.MkdirAll(from, 0o700)
 	_ = os.WriteFile(filepath.Join(from, "vmlinux"), []byte("kernel "+version), 0o600)
 	_ = os.WriteFile(filepath.Join(from, "rootfs.img"), []byte("own disk"), 0o600)
 	_ = os.WriteFile(filepath.Join(from, "manifest.json"), i.Manifests[image.Arch()], 0o600)
 }
 
+// The published image comes without GitHub's runner. Until that is here, everything says so.
+func TestAMissingRunnerIsNamed(t *testing.T) {
+	m, srv := published(t)
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	m.getImage()
+	if !lacksRunner(m.paths) || !strings.Contains(versions(m.paths), "runner not here yet") {
+		t.Error("nobody notices:", versions(m.paths))
+	}
+	m.serve(0)
+	if err := config.WriteJSON(filepath.Join(m.paths.StateDir, "status.json"), service.Status{Version: "v1", Updated: time.Now()}); err != nil {
+		t.Fatal(err)
+	}
+	store := ghrunner.Open(ghrunner.Dir(m.paths))
+	_ = store.Change(func(s *ghrunner.State) { s.Problem = "its checksum is wrong" })
+	out, _ := m.run("", "status")
+	m.want(out, "is not here yet, so no job starts: its checksum is wrong")
+	disk := store.Path("2.300.0")
+	_ = os.MkdirAll(filepath.Dir(disk), 0o700)
+	_ = os.WriteFile(disk, []byte("runner"), 0o600)
+	here, _ := image.Sum(disk)
+	_ = store.Change(func(s *ghrunner.State) {
+		s.Problem, s.Good, s.Checked = "", &ghrunner.Runner{Version: "2.300.0", Disk: here}, time.Now()
+	})
+	out, _ = m.run("", "status")
+	m.want(out, "GitHub's runner 2.300.0, kept current by itself")
+	if lacksRunner(m.paths) {
+		t.Error("it is here")
+	}
+	_ = os.WriteFile(disk, []byte("damage"), 0o600)
+	if !lacksRunner(m.paths) {
+		t.Error("a damaged one counts")
+	}
+}
+
+// Setup puts an image without a runner in the place of one that works only once its
+// runner is here. Until then, the service goes on with what is installed.
+func TestSetupKeepsAnImageThatWorks(t *testing.T) {
+	m, srv := published(t)
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
+	m.getImage()
+	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	out, ok := m.getImage()
+	m.want(out, "2027.02.01 is here, and replaces it once")
+	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.ImageVersion != "2027.01.01" {
+		t.Error(ok, img, err)
+	}
+	if s, _ := update.Read(m.paths); s.Image == nil || !s.Image.Ready || !s.Now {
+		t.Errorf("the service does not take over: %+v", s)
+	}
+	m.serve(0)
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 waits for GitHub's runner")
+
+	// With updates off, the service gets it only if a person asked for it.
+	if out, err := m.run("", "config", "updates", "off"); err != nil {
+		t.Fatal(out)
+	}
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 waits for GitHub's runner")
+	s, _ := update.Read(m.paths)
+	s.Now = false
+	if err := config.WriteJSON(filepath.Join(m.paths.StateDir, "update.json"), s); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 is available; `homerun update` installs it")
+}
+
 func TestOwnBuildIsUsedUnlessItIsOlder(t *testing.T) {
 	m, srv := published(t)
-	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.Contract, []byte("disk"))})
+	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.OldestContract, []byte("disk"))})
 	m.buildImage("2027.01.01")
 	out, _ := m.getImage()
 	m.want(out, "version 2027.01.01 installed from")
@@ -238,7 +406,7 @@ func TestAboutIsWhatAnUpdateReads(t *testing.T) {
 	m, _ := published(t)
 	out, err := m.run("", "about")
 	var a update.About
-	if e := json.Unmarshal([]byte(out), &a); err != nil || e != nil || a.Contract != image.Contract || a.Version != app.Version {
+	if e := json.Unmarshal([]byte(out), &a); err != nil || e != nil || a.Contract != image.OldestContract || a.Newest != image.Contract || a.Version != app.Version {
 		t.Errorf("%s: %v %v", out, err, e)
 	}
 	_ = os.WriteFile(m.paths.SettingsFile(), []byte("{"), 0o600)
@@ -361,7 +529,7 @@ func (m machine) newVersion(srv *fake.Server, root string) (*update.Updater, upd
 	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), files)})
 	x := &update.Updater{Paths: m.paths, Exe: exe, Source: func() (release.Source, error) { return srv.Source(), nil },
 		Ask: func(context.Context, string) (update.About, error) {
-			return update.About{Version: "v2", Contract: image.Contract, Root: root}, nil
+			return update.About{Version: "v2", Contract: image.OldestContract, Newest: image.Contract, Root: root}, nil
 		}}
 	_, err := x.Look(context.Background(), true)
 	if err := errors.Join(err, x.GetProgram(context.Background())); err != nil {
@@ -511,7 +679,7 @@ func TestUnsignedReleasesAreNotUsed(t *testing.T) {
 	m, srv := published(t)
 	release.Open = "" // published puts it back
 	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), map[string][]byte{app.Name: []byte("v2"), app.Name + "-root": []byte("v2")}),
-		Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+		Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	out, _ := m.run("", "status")
 	m.want(out, "off, whatever the setting says: releases are not signed yet")
 	if strings.Contains(out, "automatic") {
@@ -690,6 +858,9 @@ func TestStatusIsCalmWhileTheRunnerIsCurrent(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := ghrunner.Open(ghrunner.Dir(m.paths))
+	if lacksRunner(m.paths) {
+		t.Error("an image that was built here has its runner inside")
+	}
 	note := func(f func(*ghrunner.State)) {
 		t.Helper()
 		if err := store.Change(f); err != nil {

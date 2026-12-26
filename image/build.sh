@@ -2,8 +2,10 @@
 # Build the guest kernel and job image. Needs KVM, but neither root nor Docker:
 # everything runs as root inside a throwaway VM.
 #
-#   image/build.sh [arm64|x86_64] [kernel|rootfs|all]
+#   image/build.sh [--without-runner] [arm64|x86_64] [kernel|rootfs|all]
 #
+# --without-runner  leaves GitHub's runner out, as in every image that is published:
+#                   machines then get it from GitHub, with the checksum in manifest.json
 # HOMERUN_BUILD_DIR  work folder (default ~/.cache/homerun-build)
 # BUILD_CPUS, BUILD_MEMORY  size of the build VM (default 3 CPUs, 2560 MiB)
 set -euo pipefail
@@ -19,6 +21,8 @@ arch_names() { # <any arch name> -> sets ARCH (ours), FC (Firecracker, Linux), D
     *) die "unknown architecture: $1" ;;
   esac
 }
+without_runner=
+[ "${1:-}" != --without-runner ] || { without_runner=1; shift; }
 read -r ARCH FC_ARCH DEB_ARCH <<< "$(arch_names "${1:-$(uname -m)}")"
 read -r _ HOST_FC_ARCH HOST_DEB_ARCH <<< "$(arch_names "$(uname -m)")"
 [ -n "${DEB_ARCH:-}" ] || exit 1
@@ -59,6 +63,10 @@ need_disk() { # <GiB>: size of the build disk, on top of 3 GiB that must stay fr
   [ "$free" -gt $((($1 + 3) * 1024)) ] || die "only $free MiB free; this step needs $1 GiB plus 3 GiB reserve"
 }
 sha() { local v="$1_SHA256_$2"; echo "${!v}"; }
+inputs() { # what a part is made from; sources.py compares it before an image is published
+  (cd "$here" && find build.sh vm.py builder kernel rootfs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+  grep -Ev '^(#|UBUNTU_SOURCE_SNAPSHOTS=|[[:space:]]*$)' "$here/versions.env" | sha256sum | sed 's/-$/versions.env/'
+}
 fetch() { # <file name> <sha256> <url>
   local file=$downloads/$1
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
@@ -95,7 +103,7 @@ build_vm() { # <script> <input files...>; leaves the result in $tmp/result
   cp "$here/builder/$script.sh" "$input/$script.sh"
   cp -L "$certificates" "$input/ca-certificates.crt"
   { cat "$here/versions.env"
-    echo "BUILD_SCRIPT=$script.sh FC_ARCH=$FC_ARCH DEB_ARCH=$DEB_ARCH HOST_FC_ARCH=$HOST_FC_ARCH HOST_DEB_ARCH=$HOST_DEB_ARCH"
+    echo "BUILD_SCRIPT=$script.sh FC_ARCH=$FC_ARCH DEB_ARCH=$DEB_ARCH HOST_FC_ARCH=$HOST_FC_ARCH HOST_DEB_ARCH=$HOST_DEB_ARCH WITHOUT_RUNNER=$without_runner"
   } > "$input/build.env"
   # File owners become root through a user namespace; the build VM needs no others.
   unshare --user --map-root-user bash -euc '
@@ -118,6 +126,13 @@ build_vm() { # <script> <input files...>; leaves the result in $tmp/result
   rm "$tmp/output.img"
 }
 
+case $DEB_ARCH in arm64) gh_arch=arm64 x_arch=arm64 ;; amd64) gh_arch=amd64 x_arch=x64 ;; esac
+runner() { fetch "runner.tar.gz-$DEB_ARCH" "$(sha RUNNER "$DEB_ARCH")" \
+  "$github/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-$x_arch-$RUNNER_VERSION.tar.gz"; }
+
+rm -f "$out/build.sha256"
+inputs > "$tmp/inputs"
+
 if [ $part != rootfs ]; then
   need_disk 3
   fetch "linux-$KERNEL_VERSION.tar.xz" "$KERNEL_SHA256" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.tar.xz"
@@ -128,37 +143,37 @@ if [ $part != rootfs ]; then
   cp "$downloads/base-$FC_ARCH.config" "$tmp/k/base.config"
   build_vm kernel "$tmp/k/kernel.tar.xz" "$tmp/k/base.config" "$here/kernel/job.config"
   mv "$tmp/result/vmlinux" "$tmp/result/kernel.config" "$out/"
+  cp "$tmp/inputs" "$out/kernel.inputs"
   rm -rf "$tmp/result"
 fi
 
 if [ $part != kernel ]; then
   need_disk 3
-  case $DEB_ARCH in arm64) gh_arch=arm64 x_arch=arm64 ;; amd64) gh_arch=amd64 x_arch=x64 ;; esac
   mkdir "$tmp/r"
   put() { fetch "$1-$DEB_ARCH" "$2" "$3"; ln "$downloads/$1-$DEB_ARCH" "$tmp/r/$1"; }  # hard links: no extra space
   put "base.tar.gz" "$(sha UBUNTU "$DEB_ARCH")" \
     "https://cdimage.ubuntu.com/ubuntu-base/releases/$UBUNTU_VERSION/release/ubuntu-base-$UBUNTU_VERSION-base-$DEB_ARCH.tar.gz"
-  put "runner.tar.gz" "$(sha RUNNER "$DEB_ARCH")" \
-    "$github/actions/runner/releases/download/v$RUNNER_VERSION/actions-runner-linux-$x_arch-$RUNNER_VERSION.tar.gz"
+  [ -n "$without_runner" ] || { runner; ln "$downloads/runner.tar.gz-$DEB_ARCH" "$tmp/r/runner.tar.gz"; }
   put "node.tar.xz" "$(sha NODE "$DEB_ARCH")" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$x_arch.tar.xz"
   put "gh.tar.gz" "$(sha GH "$DEB_ARCH")" "$github/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$gh_arch.tar.gz"
   put "yq" "$(sha YQ "$DEB_ARCH")" "$github/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$gh_arch"
-  put "qemu.tar.gz" "$(sha QEMU "$DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$gh_arch.tar.gz"
-  # The build VM needs its own emulator when it builds for the other architecture.
-  fetch "qemu.tar.gz-$HOST_DEB_ARCH" "$(sha QEMU "$HOST_DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$HOST_DEB_ARCH.tar.gz"
-  cp "$downloads/qemu.tar.gz-$HOST_DEB_ARCH" "$tmp/r/host-qemu.tar.gz"
   fetch docker.asc "$DOCKER_KEY_SHA256" https://download.docker.com/linux/ubuntu/gpg
   cp "$downloads/docker.asc" "$tmp/r/"
   tar -C "$here/rootfs" -cf "$tmp/r/overlay.tar" .
   build_vm rootfs "$tmp/r"/*
-  mv "$tmp/result/rootfs.img" "$tmp/result/packages.txt" "$out/"
+  mv "$tmp/result/"{rootfs.img,packages.txt,sources.txt,licences.txt,files.txt} "$out/"
+  cp "$tmp/inputs" "$out/rootfs.inputs"
 fi
 
 [ -f "$out/vmlinux" ] && [ -f "$out/rootfs.img" ] || exit 0
 echo "writing manifest"
-ARCH=$ARCH IMAGE_VERSION=$IMAGE_VERSION KERNEL_VERSION=$KERNEL_VERSION RUNNER_VERSION=$RUNNER_VERSION \
+# What is in the root disk decides, also if only the kernel was built now.
+runner_bytes=
+if [ -f "$out/files.txt" ] && ! grep -qx opt/actions-runner/run.sh "$out/files.txt"; then
+  runner # a machine must be able to get what the manifest names
+  runner_bytes=$(stat -c %s "$downloads/runner.tar.gz-$DEB_ARCH")
+fi
+RUNNER_BYTES=$runner_bytes RUNNER_SHA256=$(sha RUNNER "$DEB_ARCH") ARCH=$ARCH IMAGE_VERSION=$IMAGE_VERSION KERNEL_VERSION=$KERNEL_VERSION RUNNER_VERSION=$RUNNER_VERSION \
 python3 - "$out" <<'PY'
 import hashlib, json, os, sys
 out = sys.argv[1]
@@ -174,8 +189,17 @@ for name in ("vmlinux", "rootfs.img"):
 manifest = {"contract": 1, "arch": env["ARCH"], "image_version": env["IMAGE_VERSION"],
             "kernel_version": env["KERNEL_VERSION"], "runner_version": env["RUNNER_VERSION"],
             "boot_args": args, "files": files}
+if env["RUNNER_BYTES"]:  # a VM of this image needs a disk with the runner
+    del manifest["runner_version"]
+    manifest["contract"] = 2
+    manifest["runner"] = {"version": env["RUNNER_VERSION"], "size": int(env["RUNNER_BYTES"]), "sha256": env["RUNNER_SHA256"]}
 with open(os.path.join(out, "manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 PY
+# For release/publish.sh, unless a part is from before this list was made.
+if [ -f "$out/kernel.inputs" ] && [ -f "$out/rootfs.inputs" ] && [ -f "$out/files.txt" ]; then
+  (cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt files.txt kernel.inputs rootfs.inputs manifest.json) > "$tmp/list"
+  mv "$tmp/list" "$out/build.sha256"
+fi
 cat "$out/manifest.json"

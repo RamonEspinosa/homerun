@@ -5,9 +5,12 @@ package block
 import (
 	"net/netip"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	"github.com/RamonEspinosa/homerun/internal/network"
 )
 
 // nft checks the text inside a throwaway namespace, so it needs no root and
@@ -58,6 +61,20 @@ func TestDefaultRouteDoesNotBlockTheInternet(t *testing.T) {
 	r := Rules{Routes: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0")}}
 	if strings.Contains(r.Machine(), "0.0.0.0/0") {
 		t.Fatal("the default route is in the block list")
+	}
+}
+
+// The list for Linux and the one for other systems are written down twice.
+func TestBothListsHaveTheSameAddresses(t *testing.T) {
+	for _, p := range network.Forbidden {
+		if !slices.Contains(Blocked, p.String()) {
+			t.Errorf("%s is missing on Linux", p)
+		}
+	}
+	for _, want := range []string{"168.63.129.16/32", "169.254.0.0/16"} { // where clouds serve a machine's settings
+		if !slices.Contains(network.Forbidden, netip.MustParsePrefix(want)) {
+			t.Errorf("%s is missing", want)
+		}
 	}
 }
 

@@ -241,8 +241,8 @@ func inWorld(t *testing.T) {
 	if !step.Ready() || step.Preview() != "" {
 		t.Errorf("not ready after the installation:\n%s", step.Preview())
 	}
-	if !strings.Contains(nft(), block.Table) || forwarding() != "1" {
-		t.Error("no rules")
+	if !strings.Contains(nft(), block.Table) || forwarding() != "0" {
+		t.Error("no rules, or forwarding without a VM")
 	}
 	if i, err := os.Stat(block.Slot(7).Dir()); err != nil || i.Mode().String() != "dgrwxr-x---" || owners[inode(i)] != "1000 1900000007" {
 		t.Error(i, err)

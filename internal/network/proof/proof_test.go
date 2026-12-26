@@ -2,7 +2,10 @@ package proof
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"os/exec"
 	"slices"
@@ -285,5 +288,94 @@ default            link#22            UCSIg           bridge100      !
 	got := macRouters(table)
 	if len(got) != 2 || got[0].String() != "192.0.2.1" || got[1].String() != "10.8.0.1" {
 		t.Errorf("routers: %v", got)
+	}
+}
+
+// The lines are made up, in the format of macOS's netstat -rn -f inet: a home
+// network with public addresses, and two VPNs.
+func TestMacNetworks(t *testing.T) {
+	const head = "Routing tables\n\nInternet:\nDestination        Gateway            Flags               Netif Expire\n"
+	const table = head + `default            192.0.2.1          UGScg                 en0
+default            link#22            UCSIg           bridge100      !
+10.8/16            10.8.0.1           UGSc                utun4
+44                 link#18            UCS                 utun5
+45.7.8/22          10.8.0.1           UGSc                utun4
+45.9.1.7           10.8.0.1           UGHS                utun4
+127                127.0.0.1          UCS                   lo0
+127.0.0.1          127.0.0.1          UH                    lo0
+169.254            link#6             UCS                   en0      !
+192.0.2            link#6             UCS                   en0      !
+192.0.2.1/32       link#6             UCS                   en0      !
+192.0.2.1          2:0:0:0:0:1        UHLWIir               en0   1182
+203.0.113.9        192.0.2.1          UGHWI                 en0
+224.0.0/4          link#6             UmCS                  en0      !
+255.255.255.255/32 link#6             UCS                   en0      !
+`
+	got, err := MacNetworks(table)
+	if want := "[10.8.0.0/16 44.0.0.0/8 45.7.8.0/22 45.9.1.7/32 127.0.0.0/8 127.0.0.1/32 169.254.0.0/16 192.0.2.0/24 192.0.2.1/32 224.0.0.0/4 255.255.255.255/32]"; err != nil || fmt.Sprint(got) != want {
+		t.Errorf("%v %v\nnot %s", got, err, want)
+	}
+	if got, err := MacNetworks(head + "0/1 10.8.0.1 UGSc utun4\n128.0/1 10.8.0.1 UGSc utun4\n"); err != nil || fmt.Sprint(got) != "[0.0.0.0/1 128.0.0.0/1]" {
+		t.Errorf("a VPN that takes everything: %v %v", got, err)
+	}
+	for _, bad := range []string{"", "nonsense", head, head + "default 192.0.2.1 UGScg en0\n", table + "45.7/x link#1 UCS en0\n",
+		table + "45.7/40 link#1 UCS en0\n", table + "45.300 link#1 UCS en0\n", table + "1.2.3.4.5 link#1 UCS en0\n", table + "45.7\n", table + "example link#1 UCS en0\n"} {
+		if got, err := MacNetworks(bad); err == nil {
+			t.Errorf("%.40q gave %v", strings.TrimPrefix(bad, table), got)
+		}
+	}
+}
+
+// Two services on this machine, with a certificate that only the test trusts.
+func TestPublicAddress(t *testing.T) {
+	type service struct {
+		status int
+		says   string
+	}
+	good, other := service{200, "45.67.89.10\n"}, service{200, "fl=1\nip=45.67.89.11\nts=1.5\n"}
+	for name, c := range map[string]struct {
+		services []service
+		want     string
+	}{
+		"the first":                {[]service{good, other}, "45.67.89.10"},
+		"the first is down":        {[]service{{503, "45.67.89.10"}, other}, "45.67.89.11"},
+		"the first says nonsense":  {[]service{{200, "<html>"}, other}, "45.67.89.11"},
+		"the first is private":     {[]service{{200, "192.168.1.5"}, other}, "45.67.89.11"},
+		"the first has IPv6":       {[]service{{200, "2001:db8::1"}, other}, "45.67.89.11"},
+		"the first sends us away":  {[]service{{302, ""}, other}, "45.67.89.11"},
+		"neither has an answer":    {[]service{{200, ""}, {200, "ip=\n"}}, ""},
+		"both say something wrong": {[]service{{200, "0.0.0.0"}, {200, "ip=10.0.0.1\n"}}, ""},
+	} {
+		roots := x509.NewCertPool()
+		var urls []string
+		for _, x := range c.services {
+			s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if x.status == http.StatusFound {
+					if r.URL.Path == "/away" {
+						fmt.Fprint(w, "45.67.89.99")
+						return
+					}
+					w.Header().Set("Location", "/away")
+				}
+				w.WriteHeader(x.status)
+				fmt.Fprint(w, x.says)
+			}))
+			defer s.Close()
+			roots.AddCert(s.Certificate())
+			urls = append(urls, s.URL)
+		}
+		a, err := publicFrom(t.Context(), urls, roots)
+		if c.want == "" && err == nil || c.want != "" && (err != nil || a.String() != c.want) {
+			t.Errorf("%s: %v %v", name, a, err)
+		}
+		// Whoever stands in for the services has no certificate for it.
+		if a, err := publicFrom(t.Context(), urls, x509.NewCertPool()); err == nil {
+			t.Errorf("%s: believed %v without a certificate", name, a)
+		}
+	}
+	for _, s := range services {
+		if !strings.HasPrefix(s, "https://") {
+			t.Errorf("%s is not asked over HTTPS", s)
+		}
 	}
 }

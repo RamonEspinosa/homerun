@@ -68,6 +68,10 @@ type Options struct {
 	Net network.Network
 	// Files finds and checks the files. It is called before every VM.
 	Files func() (Files, error)
+	// FilesIn does the same with the image in another folder.
+	FilesIn func(dir string) (Files, error)
+	// Service means that Prepare must not wait.
+	Service bool
 	// Dir holds what must be remembered across restarts, and kept consoles.
 	Dir string
 	// Disk is a folder on the disk that VMs write to. Empty means Dir.
@@ -115,17 +119,23 @@ type Backend struct {
 	fetch       func(context.Context, ghrunner.Release, string) error // Release.Fetch, but for tests
 	keeping     sync.Once                                             // starts keepRunners
 	pokeRunners chan struct{}                                         // wakes it
+	lacking     string                                                // why there is no first runner, as last logged; used by it alone
+	firstSince  time.Time                                             // when the runner of a newer image began to wait; the same
 	jitter      time.Duration                                         // used by it alone, as is the next
 	makeAfter   time.Time                                             // no try to get a runner before this
 	runnersMu   sync.Mutex                                            // held while what is known about runners changes; taken before mu
 	runners     ghrunner.State                                        // what is known
-	unable      map[string]bool                                       // by image version: it takes no other runner than its own
-	trials      map[string]*trial                                     // by the runner's name
-	holder      *vm                                                   // that has runners.Next, or is about to
-	making      bool                                                  // of a runner, in VMs of its own
-	abort       func()                                                // ends the making
-	stopMaking  func()                                                // set if that gives way to a job
-	withdrawn   func(context.Context, string) (bool, error)           // ghrunner.Withdrawn, but for tests
+	firstAfter  time.Time                                             // no try to get a first runner before this, because of the next
+	firstErr    error
+	firstHad    bool                                        // another one was here then
+	preparing   bool                                        // in the background
+	unable      map[string]bool                             // by image version: it takes no other runner than its own
+	trials      map[string]*trial                           // by the runner's name
+	holder      *vm                                         // that has runners.Next, or is about to
+	making      bool                                        // of a runner, in VMs of its own
+	abort       func()                                      // ends the making
+	stopMaking  func()                                      // set if that gives way to a job
+	withdrawn   func(context.Context, string) (bool, error) // ghrunner.Withdrawn, but for tests
 }
 
 var _ runner.Backend = (*Backend)(nil)
@@ -157,6 +167,9 @@ func (b *Backend) Storage() error {
 	return nil
 }
 
+// Blocked implements runner.BlockChecker.
+func (b *Backend) Blocked(ctx context.Context) error { return b.o.Net.Ready(ctx) }
+
 func (b *Backend) Ready(ctx context.Context) error {
 	if err := kvm.Check(); err != nil {
 		return err
@@ -178,7 +191,11 @@ func (b *Backend) mark() string {
 func (b *Backend) newID() string { return b.mark() + strings.ToLower(rand.Text()[:10]) }
 
 // ProveBlocked runs the network check in a VM of its own.
-func (b *Backend) ProveBlocked(ctx context.Context) (runner.Proof, error) {
+func (b *Backend) ProveBlocked(ctx context.Context) (runner.Proof, error) { return b.prove(ctx, nil) }
+
+// prove is ProveBlocked with other files than those of jobs, if not nil. Then it does not
+// let jobs run.
+func (b *Backend) prove(ctx context.Context, files *Files) (runner.Proof, error) {
 	ctx, cancel := context.WithTimeout(ctx, checkTime)
 	defer cancel()
 	c, err := b.check(ctx)
@@ -186,7 +203,7 @@ func (b *Backend) ProveBlocked(ctx context.Context) (runner.Proof, error) {
 		return runner.Proof{}, err
 	}
 	defer c.Close()
-	output, err := b.runScriptWith(ctx, script{text: c.Script(), cpus: 1, memoryMB: checkMemoryMB, public: c.Public()})
+	output, err := b.runScriptWith(ctx, script{text: c.Script(), cpus: 1, memoryMB: checkMemoryMB, public: c.Public(), files: files})
 	if err != nil {
 		return runner.Proof{}, err
 	}
@@ -198,7 +215,7 @@ func (b *Backend) ProveBlocked(ctx context.Context) (runner.Proof, error) {
 	// go on is the caller's decision. One that finds a hole stops new jobs.
 	if err := p.Check(); err == nil || errors.Is(err, runner.ErrExposed) {
 		b.mu.Lock()
-		b.proven = err == nil
+		b.proven = err == nil && (files == nil || b.proven)
 		b.mu.Unlock()
 	}
 	return p, nil
@@ -211,6 +228,8 @@ type script struct {
 	cpus, memoryMB int
 	public         netip.Addr       // see boot
 	runner         *ghrunner.Runner // to put in the place of the image's
+	runnerDisk     string           // where it is, if not in its place yet
+	files          *Files           // to start from, if not those of jobs
 	// source is a file that the VM reads as /dev/vdd, to fill the disk /dev/vdc. taken
 	// gets the output and that disk once the VM has ended.
 	source string

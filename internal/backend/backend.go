@@ -21,6 +21,8 @@ type Options struct {
 	// TestRepos, if not empty, asks for the rootless test network, which serves
 	// only these repos. The network block is checked in the same way.
 	TestRepos []string
+	// Service is set by the service, which must not wait for downloads.
+	Service bool
 	// GitHub returns a client with the current credential, to ask whether a job
 	// may change its repo's cache. Without it, jobs get no cache. Only the
 	// service may set it: caches have one owner.

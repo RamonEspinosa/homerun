@@ -6,8 +6,9 @@
 //	VM eth0 --- tap0 [namespace homerunN] out0 --- homerunN [the machine] --- internet
 //
 // The rules are applied twice, in the namespace and on the machine. Either set
-// alone keeps VMs from every address in Blocked, so a firewall tool that wipes
-// the machine's rules does not open the home network to running VMs.
+// alone keeps VMs from every address in Blocked, and from this machine's addresses
+// and networks as they were when the VM started. So a firewall tool that wipes the
+// machine's rules opens nothing to running VMs, until those are loaded again.
 package block
 
 import (
@@ -44,6 +45,10 @@ const (
 		"net.ipv4.conf.all.arp_ignore=2 net.ipv4.conf.default.arp_ignore=2 " +
 		"net.ipv4.conf.all.arp_accept=0 net.ipv4.conf.default.arp_accept=0"
 
+	// LoadedAgain is what the root helper logs when it had to put the machine's rules
+	// back while a VM ran.
+	LoadedAgain = "the firewall rules for job VMs were gone or changed while a VM ran; they are loaded again"
+
 	// maxConns is per VM. Even small machines can track 65536 in all.
 	maxConns = 4096
 	// newConns stops a flood from keeping the machine busy.
@@ -64,7 +69,9 @@ var Resolvers = []netip.Addr{
 // Blocked is everything that is not the public internet. The VMs' own links
 // are in 198.18.0.0/15, which home networks, Docker and Tailscale do not use.
 var Blocked = []string{
-	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+	"0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+	"168.63.129.16/32", // Azure's own services for its machines
+	"169.254.0.0/16", "172.16.0.0/12",
 	"192.0.0.0/24", "192.0.2.0/24", "192.88.99.0/24", "192.168.0.0/16", "198.18.0.0/15",
 	"198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/3",
 }
@@ -92,7 +99,7 @@ func (s Slot) Inner() netip.Addr   { return s.addr(6) } // out0
 type Rules struct {
 	// Routes are networks that this machine has a route to, other than the
 	// default one: the home network even if it has public addresses, Docker's
-	// networks, VPNs.
+	// networks, VPNs. This machine's own addresses are among them, too.
 	Routes []netip.Prefix
 	// Public is the home's address on the internet. Routers often lead it back
 	// into the home network. Zero if not known.
@@ -245,7 +252,6 @@ func (r Rules) Machine() string {
 // Inner returns the rules for the VM's namespace. Nothing in the namespace
 // itself may use the network, so a process that broke out of the VM cannot.
 func (r Rules) Inner(s Slot) string {
-	r.Routes, r.Public = nil, netip.Addr{}
 	neighbours := ""
 	if r.Open { // IPv6 needs them, as IPv4 needs ARP
 		neighbours = "\t\tmeta l4proto ipv6-icmp accept\n"

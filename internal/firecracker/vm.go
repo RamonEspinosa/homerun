@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/disk"
@@ -154,7 +156,7 @@ func (b *Backend) boot(ctx context.Context, id string, cpus, memoryMB int) (*vm,
 func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, memoryMB int, s script) (_ *vm, err error) {
 	public := s.public
 	check := public.IsValid()
-	files, err := b.o.Files()
+	files, err := b.filesOr(s.files)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +170,7 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if check {
 		what, need = "the network check", checkDiskMB
 	} else if s.source != "" {
-		what, need = "GitHub's newer runner", 2*JobDiskMB
+		what, need = "making a disk of GitHub's runner", makeDiskMB
 	}
 	b.trimCaches(need)
 	free, err := disk.Room(b.o.Disk, what, need, b.o.KeepDiskMB)
@@ -180,7 +182,9 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	v.idle = s.idle
 	r := s.runner
 	if owner == nil {
-		r = b.jobRunner(files.Image, v)
+		if r = b.jobRunner(files.Image, v); r == nil && files.Image.Runner != nil {
+			return nil, errNoRunner
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -247,7 +251,9 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	}
 	runnerPath := ""
 	if r != nil { // the last one: the guest counts them
-		runnerPath = b.o.Runners.Path(r.Version)
+		if runnerPath = s.runnerDisk; runnerPath == "" {
+			runnerPath = b.o.Runners.Path(r.Version)
+		}
 		v.disk = &runnerDisk{Device: "vd" + string(rune('a'+len(config["drives"].([]any)))), Size: r.Disk.Size}
 		config["drives"] = append(config["drives"].([]any), drive("runner", runnerFile, true, engine))
 	}
@@ -279,8 +285,8 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if err != nil {
 		return nil, err
 	}
-	if m.Contract != image.Contract {
-		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d", m.Contract, image.Contract)
+	if !image.Speaks(m.Contract) {
+		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d to %d", m.Contract, image.OldestContract, image.Contract)
 	}
 	if !b.canTake(files.Image, m.Features) && v.disk != nil {
 		if owner != nil {
@@ -294,6 +300,14 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	v.late = v.cached && slices.Contains(m.Features, "late_cache") && slices.Contains(m.Features, "cache_base")
 	b.o.Log.Debug("VM is ready", "vm", id, "seconds", time.Since(v.Created).Seconds())
 	return v, nil
+}
+
+// filesOr returns the given files, or else those of jobs.
+func (b *Backend) filesOr(f *Files) (Files, error) {
+	if f != nil {
+		return *f, nil
+	}
+	return b.o.Files()
 }
 
 // machine is Firecracker's configuration. Paths are relative to the VM's folder,
@@ -642,7 +656,7 @@ func (v *vm) remove(ctx context.Context) error {
 }
 
 // keepConsole saves the console of a VM that did not end well. Jobs can write to
-// it, so it is only for people, and capped in size and number.
+// it, so it is only for people, capped in size and number, and safe for a terminal.
 func (v *vm) keepConsole() {
 	v.mu.Lock()
 	defer v.mu.Unlock()
@@ -661,7 +675,7 @@ func (v *vm) keepConsole() {
 	v.saved = true
 	dir := filepath.Join(v.b.o.Dir, "logs")
 	name := time.Now().UTC().Format("20060102-150405.000") + "-" + v.ID + ".log"
-	if err := config.WriteFile(filepath.Join(dir, name), raw); err != nil {
+	if err := config.WriteFile(filepath.Join(dir, name), printable(raw)); err != nil {
 		return
 	}
 	old, _ := filepath.Glob(filepath.Join(dir, "*.log")) // sorted, so by time
@@ -669,6 +683,17 @@ func (v *vm) keepConsole() {
 		_ = os.Remove(old[0])
 		old = old[1:]
 	}
+}
+
+// printable replaces what can take over a terminal, such as control characters.
+func printable(raw []byte) []byte {
+	raw = bytes.ReplaceAll(raw, []byte("\r\n"), []byte("\n"))
+	return bytes.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' || unicode.IsPrint(r) && r != utf8.RuneError {
+			return r
+		}
+		return '?'
+	}, raw)
 }
 
 // allocated is how much disk a sparse file takes.

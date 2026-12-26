@@ -43,6 +43,7 @@ type Status struct {
 	Runners      []dispatch.RunnerStatus `json:"runners"`
 	TokenExpires time.Time               `json:"token_expires,omitzero"`
 	Endings      []dispatch.Ending       `json:"endings,omitempty"` // of jobs, by this machine
+	Ping         *Ping                   `json:"ping,omitempty"`    // nil if pings are off
 }
 
 func statusFile(p config.Paths) string { return filepath.Join(p.StateDir, "status.json") }
@@ -198,6 +199,7 @@ type Options struct {
 	// Updates, if set, installs newer versions.
 	Updates      *update.Updater
 	UpdateTiming UpdateTiming
+	PingTiming   PingTiming
 }
 
 type service struct {
@@ -230,6 +232,7 @@ type service struct {
 	noStorage   bool            // the drive for jobs was missing since the start
 	endings     []dispatch.Ending
 	updates     *updates // nil without updates
+	ping        pinger
 }
 
 // Run serves until ctx ends or the program file is replaced by an update. It
@@ -238,7 +241,7 @@ type service struct {
 func Run(ctx context.Context, p config.Paths, open func() runner.Backend, log *slog.Logger, o Options) error {
 	if o.Every == 0 {
 		o.Every, o.GateWait, o.Settle = 2*time.Second, 5*time.Minute, 5*time.Second
-		o.OnlineWait, o.UpdateTiming = onlineWait, DefaultUpdateTiming
+		o.OnlineWait, o.UpdateTiming, o.PingTiming = onlineWait, DefaultUpdateTiming, DefaultPingTiming
 	}
 	if o.Network == nil {
 		o.Network = networks
@@ -261,9 +264,10 @@ func Run(ctx context.Context, p config.Paths, open func() runner.Backend, log *s
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &service{paths: p, log: log, opts: o, network: o.Network()}
+	s := &service{paths: p, log: log, opts: o, network: o.Network(), ping: pinger{t: o.PingTiming, log: log}}
 	defer func() {
 		cancel()
+		s.ping.wg.Wait()
 		if s.updates != nil {
 			s.updates.wg.Wait()
 		}
@@ -312,6 +316,7 @@ func Run(ctx context.Context, p config.Paths, open func() runner.Backend, log *s
 
 func (s *service) step(ctx context.Context) error {
 	s.watchNetwork()
+	s.watchPreparing()
 	if (s.recheck || s.d == nil) && !time.Now().Before(s.gateNext) {
 		s.lookOnline(ctx)
 	}
@@ -363,8 +368,10 @@ func (s *service) step(ctx context.Context) error {
 	if s.d != nil && s.api != nil {
 		s.strays.look(ctx, s.api, s.d, s.limit)
 	}
+	st := s.status()
+	st.Ping = s.ping.step(ctx, s.paths, st.HoldsPings())
 	// Running jobs matter more than the status: a full disk must not stop them.
-	if err := s.write(); err != nil {
+	if err := s.write(st); err != nil {
 		if err.Error() != s.unwritten {
 			s.log.Error("cannot write the status", "error", err)
 		}
@@ -421,6 +428,18 @@ func (s *service) pause() {
 	if s.d != nil {
 		// Without anything to hold back, this only looks at the plan again.
 		s.d.Pause(s.recheck || s.updates != nil && s.updates.held)
+	}
+}
+
+// watchPreparing waits with the next check while the backend gets what it lacks, and makes
+// it as soon as that has ended, whatever came of it.
+func (s *service) watchPreparing() {
+	b, ok := s.backend.(runner.Preparer)
+	if !ok || !errors.Is(s.gate, runner.ErrPreparing) {
+		return
+	}
+	if s.gateNext = (time.Time{}); b.Preparing() {
+		s.gateNext = time.Now().Add(s.opts.GateWait)
 	}
 }
 
@@ -624,13 +643,17 @@ func (s *service) starting() {
 	}
 	s.endings = dispatch.RecentEndings(old.Endings) // until the dispatcher runs, which has its own list
 	st := Status{Hints: hints, Endings: s.endings, Version: app.Version, Updated: time.Now(), Started: s.started, Starting: true, JobsOff: s.jobsOff, Limit: old.Limit, Runners: old.Runners, Saving: old.Saving}
+	if u, err := config.PingURL(s.paths); err != nil || !u.Empty() {
+		st.Ping = &Ping{} // on, but none sent since this start
+	}
 	// Not worth a wait for a busy disk: the next one follows after the check.
 	if err := config.WriteJSONUnsynced(statusFile(s.paths), st); err != nil {
 		s.log.Error("cannot write the status", "error", err)
 	}
 }
 
-func (s *service) write() error {
+// status describes the present, except for pings.
+func (s *service) status() Status {
 	st := Status{Version: app.Version, Started: s.started, Isolation: s.backend.Name(), JobsOff: s.jobsOff, Problem: s.problem, Saving: s.saving(), Refused: s.refused(), Limit: s.limit, Hints: s.strays.hints()}
 	if s.leftOut != "" {
 		st.Hints = append([]string{s.leftOut}, st.Hints...)
@@ -643,10 +666,19 @@ func (s *service) write() error {
 		s.endings = s.d.Endings()
 		st.Hints = append(slices.Clone(st.Hints), s.d.Hints()...)
 	}
+	if b, ok := s.backend.(runner.BlockChecker); ok && st.JobsOff == "" && s.d != nil {
+		if err := b.Blocked(context.Background()); err != nil {
+			st.JobsOff = fmt.Sprintf("%v: %v", runner.ErrGateClosed, err)
+		}
+	}
 	st.Endings = dispatch.RecentEndings(s.endings)
 	if s.api != nil {
 		st.TokenExpires = s.api.TokenExpires()
 	}
+	return st
+}
+
+func (s *service) write(st Status) error {
 	raw, err := json.Marshal(st)
 	if err != nil {
 		return err

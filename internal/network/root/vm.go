@@ -38,10 +38,16 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 	if !s.Valid() || !block.ValidID(id) {
 		return errors.New("no such slot")
 	}
-	if err := NetUp(); err != nil {
+	r, release, err := netUpFor()
+	if err != nil {
 		return fmt.Errorf("loading the network block: %w", err)
 	}
-	if err := link(s, block.Rules{Open: exists(drill)}); err != nil {
+	defer release()
+	rules := newNews()
+	if err := startWatch(); err != nil { // does nothing if it runs
+		return fmt.Errorf("nobody would look after the network block: %w", err)
+	}
+	if err := link(s, r); err != nil {
 		return fmt.Errorf("preparing the VM's network: %w", err)
 	}
 
@@ -87,6 +93,9 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 		}
 	}()
 
+	if err := rules.first(); err != nil {
+		return err
+	}
 	uid := strconv.Itoa(slotUID(s))
 	cmd := exec.Command(block.Lib+"/jailer", "--id", s.Device(), "--exec-file", block.Lib+"/firecracker",
 		"--uid", uid, "--gid", uid, "--netns", "/run/netns/"+s.Device(), "--chroot-base-dir", block.State+"/jail",
@@ -129,6 +138,13 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 		}
 	}
 	notify("READY=1")
+	end := func(why error) error {
+		fmt.Fprintln(os.Stderr, kill(fmt.Errorf("ended the VM: %w", why)))
+		explain(folder, owner, "the VM was ended because "+why.Error())
+		return nil
+	}
+	every := time.NewTicker(lookEvery)
+	defer every.Stop()
 	for {
 		select {
 		case <-ended: // how it ended is the caller's business, unless we know more
@@ -137,11 +153,12 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 				explain(folder, owner, outOfMemory(string(events)))
 			}
 			return nil
-		case <-time.After(diskEvery):
+		case <-every.C:
 			if err := diskLeft(slot); err != nil {
-				fmt.Fprintln(os.Stderr, kill(fmt.Errorf("ended the VM: %w", err)))
-				explain(folder, owner, "the VM was ended because "+err.Error())
-				return nil
+				return end(err)
+			}
+			if err := rules.read(); err != nil {
+				return end(err)
 			}
 		}
 	}
@@ -186,7 +203,7 @@ const keepDisk = 1 << 30
 
 // Replaced in tests.
 var (
-	diskEvery = 2 * time.Second
+	lookEvery = 2 * time.Second // at the disk and at the watcher's news
 	freeDisk  = func(f *os.File) (uint64, error) {
 		var s syscall.Statfs_t
 		err := syscall.Fstatfs(int(f.Fd()), &s)
@@ -271,7 +288,7 @@ func linkCommands(s block.Slot, r block.Rules) []command {
 // would be the original's as well. The service may put another cache-base.img in
 // place later, which only its mode and Firecracker's read-only drive protect.
 func checkShared(folder *os.Root, owner, vmUser int) error {
-	for _, name := range []string{"vmlinux", "rootfs.img", "cache-base.img"} {
+	for _, name := range []string{"vmlinux", "rootfs.img", "runner.img", "cache-base.img"} {
 		info, err := folder.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // Firecracker says so if it needs it

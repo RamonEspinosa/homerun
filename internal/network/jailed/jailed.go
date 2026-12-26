@@ -76,7 +76,7 @@ func (*Network) Ready(context.Context) error {
 	}
 	raw, err := os.ReadFile(block.Ready)
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("the network block is not in place; run `%s setup`", app.Name)
+		return fmt.Errorf("the network block is not in place. If it does not come back within a minute or two, run `%s setup`", app.Name)
 	}
 	if err != nil {
 		return err

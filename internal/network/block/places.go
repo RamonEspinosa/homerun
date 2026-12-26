@@ -40,6 +40,7 @@ var base = func() string {
 
 const (
 	NetUnit   = app.Name + "-net.service"
+	WatchUnit = app.Name + "-watch.service"
 	DriveUnit = app.Name + "-drive.service"
 	DriveRule = "/etc/udev/rules.d/80-" + app.Name + "-drive.rules"
 

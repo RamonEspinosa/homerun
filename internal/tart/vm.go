@@ -89,6 +89,10 @@ func (b *Backend) start(ctx context.Context, v *vm, from string, set ...string) 
 	if err != nil {
 		return err
 	}
+	routes, err := b.networks(ctx)
+	if err != nil {
+		return err
+	}
 	name := v.rec.Name
 	if _, err := b.tart(ctx, "clone", from, name); err != nil {
 		return fmt.Errorf("making a VM: %w", err)
@@ -101,7 +105,7 @@ func (b *Backend) start(ctx context.Context, v *vm, from string, set ...string) 
 	if _, err := b.tart(ctx, append([]string{"set", name}, set...)...); err != nil {
 		return fmt.Errorf("setting the VM's size: %w", err)
 	}
-	args := append([]string{"run", name, "--no-graphics", "--no-audio", "--no-clipboard"}, networkArgs(own)...)
+	args := append([]string{"run", name, "--no-graphics", "--no-audio", "--no-clipboard"}, networkArgs(own, routes)...)
 	if err := v.launch(ctx, args); err != nil {
 		return fmt.Errorf("starting the VM: %w", err)
 	}

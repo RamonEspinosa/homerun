@@ -48,6 +48,10 @@ The check says so itself; these two show that the check can fail, and that macOS
   nc -vz -G 5 github.com 443
   ```
 
+- [ ] With a VPN that has routes of its own, or in a network with public addresses, compare `netstat -rn -f inet` with the list after `--block` of a job that starts now. Each destination is in it, or in one of its larger ranges, except `default` and lines with a `W` in their flags. **Assumptions:** netstat shortens networks as in `10.8/16`, and a line with a `W` always belongs to a network that has a line of its own.
+- [ ] In a job, `nc -vz -G 5` to a server behind that VPN fails, while it connects from the Mac itself.
+- [ ] No line `the route ... cannot be read` is in `service.log`.
+
 ## A Linux job
 
 - [ ] While jobs start and end, `service.log` never says "the network changed". **Assumption:** the bridges that macOS makes for VMs are named `bridge100` and up; see `ifconfig` while one runs.

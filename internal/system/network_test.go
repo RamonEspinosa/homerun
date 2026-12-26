@@ -23,7 +23,7 @@ func TestNetworkUnitsAreValid(t *testing.T) {
 	}
 	dir := t.TempDir()
 	var files []string
-	for name, text := range map[string]string{block.NetUnit: netUnit, socketName: socketUnit(1000), helperName: helperUnit} {
+	for name, text := range map[string]string{block.NetUnit: netUnit, block.WatchUnit: watchUnit, socketName: socketUnit(1000), helperName: helperUnit} {
 		f := filepath.Join(dir, name)
 		text = strings.ReplaceAll(text, block.Helper, "/bin/true") // is not installed here
 		if err := os.WriteFile(f, []byte(text), 0o644); err != nil {

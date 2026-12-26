@@ -5,6 +5,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -30,8 +31,16 @@ func do(args []string) error {
 		return root.NetUp()
 	case len(args) == 1 && args[0] == "net-down":
 		return root.NetDown()
+	case len(args) == 1 && args[0] == "watch":
+		return root.Watch(context.Background())
 	case len(args) == 1 && args[0] == "serve":
 		return root.Serve(os.Stdin, os.Stdout)
+	case len(args) == 2 && args[0] == "vm-ended":
+		slot, err := strconv.Atoi(args[1])
+		if err != nil {
+			return err
+		}
+		return root.VMEnded(block.Slot(slot))
 	case len(args) == 4 && args[0] == "vm":
 		slot, err := strconv.Atoi(args[1])
 		if err != nil {
@@ -43,5 +52,5 @@ func do(args []string) error {
 		}
 		return root.VM(block.Slot(slot), args[2], console)
 	}
-	return fmt.Errorf("usage: %s net-up | net-down | serve | vm SLOT ID CONSOLE_BYTES", os.Args[0])
+	return fmt.Errorf("usage: %s net-up | net-down | watch | serve | vm SLOT ID CONSOLE_BYTES | vm-ended SLOT", os.Args[0])
 }

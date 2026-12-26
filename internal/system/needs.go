@@ -51,10 +51,12 @@ func Unfixed() string {
 		return ""
 	case err != nil:
 		return fmt.Sprintf("the installed root helper cannot be read, so it is not certain that it has the latest security fixes: %v", err)
-	case bytes.Contains(raw, []byte(block.StrictARP)):
-		return ""
+	case !bytes.Contains(raw, []byte(block.StrictARP)):
+		return "a job can still cut this machine off from its network by flooding it"
+	case !bytes.Contains(raw, []byte(block.LoadedAgain)):
+		return "if another program removes the firewall rules while a job runs, they are not loaded again until the next one starts"
 	}
-	return "a job can still cut this machine off from its network by flooding it"
+	return ""
 }
 
 // CheckPrograms looks for what the root helper runs. Small server images lack

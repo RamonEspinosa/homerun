@@ -466,3 +466,96 @@ func must(t *testing.T, err error) {
 		t.Fatal(err)
 	}
 }
+
+// What a job would cost on GitHub depends on it.
+func TestJobsOfPrivateReposAreMarked(t *testing.T) {
+	for _, public := range []bool{true, false} {
+		h, store := newHub(), onDisk(t)
+		h.jobs["o/a"] = 1
+		h.repoID, h.public["o/a"] = map[string]int64{"o/a": 7}, public
+		r := start(t, h, fake.New(), store, fast)
+		p := r.plan(1, "l", "o/a")
+		if public {
+			p.Public = map[string]int64{"o/a": 7}
+		}
+		r.d.Apply(p)
+		i := r.another()
+		h.set("o/a", 1, named(i, "test", 7))
+		i.Finish()
+		r.released(i)
+		h.set("o/a", 0, outcome(i, "test", 7, "succeeded")) // the runner is gone by now
+		r.stop()
+		all, err := ReadJobs(store.path)
+		if err != nil || len(all) != 1 || all[0].Result != "succeeded" || all[0].Private == public {
+			t.Errorf("public %v: %+v %v", public, all, err)
+		}
+	}
+}
+
+// The runner began while the repo was private, and its job ends after that.
+func TestJobsOfReposThatBecamePublicAreNotMarkedPrivate(t *testing.T) {
+	for _, allowed := range []bool{false, true} {
+		h := newHub()
+		h.jobs["o/a"] = 1
+		h.repoID = map[string]int64{"o/a": 7}
+		r := start(t, h, fake.New(), nil, fast)
+		r.apply(1, "l", "o/a")
+		i := r.another()
+		h.set("o/a", 1, named(i, "test", 7))
+		h.with(func() { h.public["o/a"] = true })
+		p := r.plan(1, "l", "o/a")
+		if allowed {
+			p.Public = map[string]int64{"o/a": 7}
+		} else {
+			p.Revision = "asks GitHub again"
+		}
+		r.d.Apply(p)
+		r.until("it is noticed", func() bool {
+			r.d.mu.Lock()
+			defer r.d.mu.Unlock()
+			return allowed || r.d.targets["o/a"].public
+		})
+		i.Finish()
+		r.released(i)
+		if r.last().Private {
+			t.Errorf("allowed %v: marked as private", allowed)
+		}
+	}
+}
+
+func TestARestartKeepsWhetherAJobIsPrivate(t *testing.T) {
+	for _, public := range []bool{true, false} {
+		h, b, store := newHub(), fake.New(), onDisk(t)
+		h.jobs["o/a"] = 1
+		h.repoID, h.public["o/a"] = map[string]int64{"o/a": 7}, public
+		r := start(t, h, b, store, fast)
+		p := r.plan(1, "l", "o/a")
+		if public {
+			p.Public = map[string]int64{"o/a": 7}
+		}
+		r.d.Apply(p)
+		i := r.another()
+		h.set("o/a", 1, named(i, "test", 7))
+		r.until("it is recorded", func() bool { return len(r.store.Runners()) == 1 })
+		r.stop()
+		h.jobs["o/a"] = 0
+		i.Fail(&runner.Ended{Why: "the VM ended before its job did"})
+		r = start(t, h, b, store, fast)
+		r.released(i)
+		if r.last().Private == public {
+			t.Errorf("public %v: %+v", public, r.last())
+		}
+	}
+}
+
+func TestAJobOfAnUnknownRunnerIsNotCalledPrivate(t *testing.T) {
+	r := start(t, newHub(), fake.New(), nil, fast)
+	r.d.mu.Lock()
+	r.d.runs["m-1"] = &run{name: "m-1"}
+	r.d.record("m-1", "", runner.Job{Repo: "o/a", Run: 1}, "", Reason{})
+	delete(r.d.runs, "m-1")
+	r.d.mu.Unlock()
+	if r.last().Private {
+		t.Error("nobody said so")
+	}
+}

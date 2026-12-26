@@ -17,6 +17,8 @@ import (
 	"bufio"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
 	_ "embed"
 	"encoding/hex"
 	"errors"
@@ -378,6 +380,58 @@ func macRouters(table string) (out []netip.Addr) {
 	return out
 }
 
+// MacNetworks returns the networks in what netstat prints on a Mac, other than the
+// default route. A line that it does not understand is an error.
+//
+// netstat shortens destinations: "10.8/16" is 10.8.0.0/16. Without a length, the
+// number of parts tells it: "192.0.2" is 192.0.2.0/24, and four are one address.
+func MacNetworks(table string) (out []netip.Prefix, err error) {
+	inside := false
+	for line := range strings.Lines(table) {
+		f := strings.Fields(line)
+		if !inside {
+			inside = len(f) > 2 && f[0] == "Destination" && f[2] == "Flags"
+			continue
+		}
+		if len(f) == 0 || f[0] == "default" {
+			continue
+		}
+		bad := fmt.Errorf("the route %.100q cannot be read", strings.TrimSpace(line))
+		if len(f) < 4 {
+			return nil, bad
+		}
+		if strings.Contains(f[2], "W") {
+			continue // one address, noted when it was used; the route it came from has a line of its own
+		}
+		address, length, given := strings.Cut(f[0], "/")
+		parts := strings.Count(address, ".") + 1
+		if parts > 4 {
+			return nil, bad
+		}
+		bits := 8 * parts
+		if given {
+			if bits, err = strconv.Atoi(length); err != nil {
+				return nil, bad
+			}
+		}
+		a, err := netip.ParseAddr(address + strings.Repeat(".0", 4-parts))
+		if err != nil {
+			return nil, bad
+		}
+		p, err := a.Prefix(bits)
+		if err != nil {
+			return nil, bad
+		}
+		if p.Bits() > 0 && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 { // every Mac has one to itself
+		return nil, errors.New("the list of routes is empty")
+	}
+	return out, nil
+}
+
 // routers returns the gateways in Linux's route table, whose addresses are
 // hexadecimal in the CPU's order. All supported CPUs are little-endian.
 func routers(table string) (out []netip.Addr) {
@@ -398,40 +452,64 @@ func routers(table string) (out []netip.Addr) {
 	return out
 }
 
-// PublicAddress asks two independent services which address this machine has on
-// the internet.
+// services tell who asks them which address the question came from. Both are asked
+// over HTTPS, so nobody on the way can name another address.
+var services = []string{"https://checkip.amazonaws.com", "https://1.1.1.1/cdn-cgi/trace"}
+
+// PublicAddress returns the address that this machine has on the internet. It asks
+// two independent services: the second one if the first gives no usable answer.
 func PublicAddress(ctx context.Context) (netip.Addr, error) {
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	valid := func(s string) (netip.Addr, bool) {
-		a, err := netip.ParseAddr(strings.TrimSpace(s))
-		return a, err == nil && a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate()
+	return publicFrom(ctx, services, nil)
+}
+
+// publicFrom trusts the system's certificates if roots is nil.
+func publicFrom(ctx context.Context, services []string, roots *x509.CertPool) (netip.Addr, error) {
+	dial := &net.Dialer{Timeout: 5 * time.Second}
+	web := http.Client{
+		Timeout: 8 * time.Second,
+		Transport: &http.Transport{
+			DisableKeepAlives: true, TLSClientConfig: &tls.Config{RootCAs: roots},
+			DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
+				return dial.DialContext(ctx, "tcp4", addr)
+			},
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the service sends us elsewhere") },
 	}
-	r := net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		return (&net.Dialer{Timeout: 4 * time.Second}).DialContext(ctx, "udp4", "208.67.222.222:53")
-	}}
-	ips, dnsErr := r.LookupNetIP(ctx, "ip4", "myip.opendns.com.")
-	if dnsErr == nil && len(ips) > 0 {
-		if a, ok := valid(ips[0].Unmap().String()); ok {
+	var errs []error
+	for _, s := range services {
+		a, err := askPublic(ctx, &web, s)
+		if err == nil {
 			return a, nil
 		}
+		errs = append(errs, err)
 	}
-	dial := &net.Dialer{Timeout: 5 * time.Second}
-	web := http.Client{Transport: &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-		return dial.DialContext(ctx, "tcp4", addr)
-	}}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://checkip.amazonaws.com", nil)
+	return netip.Addr{}, fmt.Errorf("finding this machine's public address: %w", errors.Join(errs...))
+}
+
+func askPublic(ctx context.Context, web *http.Client, service string) (netip.Addr, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, service, nil)
 	if err != nil {
 		return netip.Addr{}, err
 	}
 	resp, err := web.Do(req)
 	if err != nil {
-		return netip.Addr{}, fmt.Errorf("finding this machine's public address: %w", errors.Join(dnsErr, err))
+		return netip.Addr{}, err
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 100))
-	if a, ok := valid(string(body)); ok && err == nil && resp.StatusCode == http.StatusOK {
-		return a, nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 2000))
+	if err != nil {
+		return netip.Addr{}, err
 	}
-	return netip.Addr{}, errors.New("finding this machine's public address: no usable answer")
+	if resp.StatusCode == http.StatusOK {
+		text := strings.TrimSpace(string(body)) // the address alone, or among lines such as "ip=192.0.2.1"
+		for line := range strings.Lines(text) {
+			if ip, ok := strings.CutPrefix(strings.TrimSpace(line), "ip="); ok {
+				text = ip
+			}
+		}
+		if a, err := netip.ParseAddr(text); err == nil && a.Is4() && a.IsGlobalUnicast() && !a.IsPrivate() {
+			return a, nil
+		}
+	}
+	return netip.Addr{}, fmt.Errorf("%s gave no usable answer (%s)", service, resp.Status)
 }

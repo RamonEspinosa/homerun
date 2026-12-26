@@ -1,11 +1,18 @@
 # VM contract
 
 The interface between the VM image (`image/` in this repo) and whatever starts the VM.
-This is **contract version 1**.
+This is **contract version 2**.
 
 - The number rises only when an existing caller would break. A caller refuses a number it does not know.
 - Additions keep the number: new optional fields, new message types, and new names in the `features` list of `ready`. A caller uses an addition only if its name is listed.
 - Both sides ignore fields and message types they do not know.
+
+| Version | What is different |
+|---|---|
+| 1 | GitHub's runner is in the image. `image/build.sh` still makes such images |
+| 2 | **The image has no runner**, as in every published one. The caller must bring one: see [Runner disk](#runner-disk). All else is as in version 1 |
+
+`homerun` takes both.
 
 One VM runs one job and is then deleted.
 
@@ -17,7 +24,7 @@ Each build produces one folder per architecture (`arm64`, `x86_64`):
 |---|---|
 | `vmlinux` | Guest kernel, uncompressed, 4K pages. Firecracker `kernel_image_path`. |
 | `rootfs.img` | Read-only root disk, shared by every VM. Treat the format as opaque. |
-| `manifest.json` | `contract`, `arch`, `image_version`, `kernel_version`, `runner_version`, `boot_args`, and size plus SHA-256 of both files. |
+| `manifest.json` | `contract`, `arch`, `image_version`, `kernel_version`, `boot_args`, and size plus SHA-256 of both files. Version 1 also has `runner_version`, the runner in the image. Version 2 has `runner` instead: the `version`, `size` and `sha256` of GitHub's archive to begin with. |
 
 Check `contract` before use, and the checksums after a download. Replace both files together.
 
@@ -35,7 +42,7 @@ Check `contract` before use, and the checksums after a download. Replace both fi
 | `/dev/vdb` | Scratch, required | A new raw file per job. Contents are ignored: the guest formats it at boot. 4 GiB or more is best; the host may give less, at least 256 MiB, when its disk is nearly full. Delete it afterwards. |
 | `/dev/vdc` | Cache, optional | A clone of a cache disk, or a blank (all zero) raw file, which the guest formats. 2 GiB or more, in whole MiB. |
 | `/dev/vdd` | Cache base, optional | A cache disk that several VMs may read at once, `is_read_only: true`. `/dev/vdc` then takes the changes. Needs the feature `cache_base`. |
-| next free one | Runner, optional | A newer runner than the image's, `is_read_only: true`, after all other disks. The `start` message names it. Needs the feature `runner_disk`. |
+| next free one | Runner | A disk with GitHub's runner, `is_read_only: true`, after all other disks. The `start` message names it. Optional in version 1, for a newer runner than the image's; needs the feature `runner_disk`. Required for a job in version 2. |
 
 Without a cache disk, everything goes to the scratch disk.
 Make a cache disk larger than what you keep of it, by at least the size of the scratch disk: the workspace, containers and Docker's data are on it, and a job must not have less room because of its cache.
@@ -52,7 +59,7 @@ console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init ip=<guest>
 `<dns1>` must be a public resolver, because VMs may not reach the home network. There is no DHCP client. Leave out `ip=` for a VM without a network.
 
 **vsock.** Attach one vsock device, any `guest_cid` of 3 or more. This is the only control channel.
-The serial console is a log for people. The job can write anything to it, so cap its size, never parse it, and strip control characters before showing it: they can take over a terminal.
+The serial console is a log for people. The job can write anything to it, so cap its size, never parse it, and strip control characters before showing it: they can take over a terminal. `homerun` replaces them in the consoles that it keeps.
 
 ## Control protocol
 
@@ -74,14 +81,14 @@ On every connection the guest first sends its current state, so a restarted serv
 - `env`: optional extra environment for the runner. Every job step can read it, so put no host secrets in it.
 - `cache`: optional, see [Cache disk](#cache-disk). Without it the guest uses no cache disk, even if one is attached.
 - `late_cache`: `true` if the cache disk will be chosen once the job is known. Needs the feature `late_cache`, and excludes `cache`. See [Choosing the disk late](#choosing-the-disk-late).
-- `runner`: `{"device":"vde","size":<bytes>}`, optional: the disk whose runner replaces the one in the image. An EROFS file system with the content of GitHub's archive and an empty folder `_work`, all of it owned by 1001:1001. The guest reports `error` if it cannot be used, so try a new disk before a job depends on it. `internal/ghrunner` makes them.
+- `runner`: `{"device":"vde","size":<bytes>}`: the disk with the runner, see [Runner disk](#runner-disk). In version 2, a `jit_config` without it is answered with `error`; a `script` needs none.
 - `script`: a shell script to run as the `runner` user, *instead of* `jit_config`. For self-tests. Its output arrives as `log` messages.
 
 **Guest to host:**
 
 | Message | Meaning |
 |---|---|
-| `{"type":"ready","contract":1,"features":["late_cache","cache_base","runner_disk"],"image_version":"..."}` | Booted, waiting for `start`. |
+| `{"type":"ready","contract":2,"features":["late_cache","cache_base","runner_disk"],"image_version":"..."}` | Booted, waiting for `start`. |
 | `{"type":"running","cache":{"id":"...","state":"warm"}}` | Disks mounted, Docker up, runner started. `cache` is `null` without a cache disk. |
 | `{"type":"log","data":"..."}` | Output of a `script`. Never sent for a real job. |
 | `{"type":"finished","exit_code":0,"cache":{"id":"...","clean":true}}` | The job is over. With a cache disk, everything that writes was stopped; without one, `cache` is `null`. |
@@ -91,6 +98,12 @@ On every connection the guest first sends its current state, so a restarted serv
 If no host is connected at that moment, it first waits up to 10 seconds for one.
 **Process exit is the final signal.** Without a `finished` before it, treat the job as failed.
 If the process is still there 30 seconds after `finished`, kill it. To abandon a VM at any time, kill the process.
+
+## Runner disk
+
+An EROFS file system with the content of GitHub's archive and an empty folder `_work`, all of it owned by 1001:1001. Its runner takes the place of the one in the image, or fills the empty place. The guest reports `error` if it cannot be used, so try a new disk before a job depends on it. `internal/ghrunner` makes them.
+
+**For an image of version 2,** download `actions-runner-linux-ARCH-VERSION.tar.gz` of the `version` in `runner` from the releases of [actions/runner](https://github.com/actions/runner/releases), and use it only if its size and SHA-256 are those in the manifest. The manifest of a published image is part of the signed list of releases. A newer runner is fine, too.
 
 ## Cache disk
 
@@ -147,6 +160,6 @@ The job is root in its VM, so it can forge every message after `start`, includin
 
 Useful for debugging; not something a caller may rely on.
 
-- User `runner` (uid 1001) with passwordless sudo and access to Docker; runner in `/opt/actions-runner`. A runner disk is mounted in `/run/ci-runners/runner`, with an overlay from there over that folder.
+- User `runner` (uid 1001) with passwordless sudo and access to Docker; runner in `/opt/actions-runner`, which is empty in version 2. A runner disk is mounted in `/run/ci-runners/runner`, with an overlay from there over that folder.
 - The root is `rootfs.img` with an overlay on the scratch disk.
 - The cache disk is mounted at `/opt/actions-runner/_work`, or at `_work/<repo>` if it was chosen late, with everything that persists in its `_ci` folder. `_work/_ci` always leads there. It holds Docker's and containerd's data, the workspace (emptied before each job), `/opt/hostedtoolcache`, the pnpm, npm, pip, mise, Playwright and Gradle caches, and the Android SDK that a job installs.

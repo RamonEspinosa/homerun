@@ -247,7 +247,7 @@ def run(args):
     """Act as the host side of docs/vm-contract.md for one job."""
     with open(os.path.join(args.image, "manifest.json")) as f:
         manifest = json.load(f)
-    if manifest["contract"] != 1:
+    if manifest["contract"] not in (1, 2):
         sys.exit("unsupported contract version")
     if args.jit_config:
         with open(args.jit_config) as f:
@@ -361,7 +361,7 @@ def main():
     p.add_argument("--jit-config", help="file with a single-use runner configuration")
     p.add_argument("--cache", help="cache disk file, changed in place")
     p.add_argument("--base", help="shared cache disk, never changed; --cache then takes the changes")
-    p.add_argument("--runner", help="disk with a newer runner than the image's")
+    p.add_argument("--runner", help="disk with the runner that the image lacks, or with a newer one")
     p.add_argument("--make-disk", help="file that --script fills, as /dev/vdc; --source is then /dev/vdd. Not with --cache")
     p.add_argument("--source", help="see --make-disk")
     p.add_argument("--late", action="store_true", help="attach the cache only once the job has started")

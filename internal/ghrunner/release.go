@@ -1,5 +1,6 @@
 // Package ghrunner keeps GitHub's runner current without a new VM image: it finds
-// the newest release, and remembers the disks that were made of it. VMs get such a
+// the newest release, and remembers the disks that were made of it. For an image without
+// a runner, it also gets the first one. VMs get such a
 // disk beside the image's own; see docs/runner-updates.md. Making and trying a disk
 // happens in a VM, which package firecracker does.
 package ghrunner
@@ -15,11 +16,15 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
+
+	"github.com/RamonEspinosa/homerun/internal/image"
 )
 
 // The scripts for the VM that makes a disk, and for the one that tries it.
@@ -37,7 +42,14 @@ const (
 	maxArchive = 512 << 20
 )
 
-// Release is GitHub's newest runner for this machine's processor.
+// ErrGone means that GitHub has no such archive. ErrWrong means that what came is not
+// the expected file.
+var (
+	ErrGone  = errors.New("GitHub does not have it any more")
+	ErrWrong = errors.New("it is not the expected file")
+)
+
+// Release is a version of GitHub's runner for this machine's processor.
 type Release struct {
 	Version   string    `json:"version"`
 	URL       string    `json:"url"`
@@ -65,6 +77,7 @@ var (
 		return nil
 	}}
 
+	stall     = time.Minute // see pace
 	sumRE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionRE = regexp.MustCompile(`^(\d{1,4})\.(\d{1,6})\.(\d{1,6})$`)
 )
@@ -75,6 +88,21 @@ func arch() string {
 		return "x64"
 	}
 	return runtime.GOARCH
+}
+
+// First is the runner that an image without one names. Its checksum comes from the
+// image's manifest, not from GitHub.
+func First(r image.Runner) (Release, error) {
+	if !versionRE.MatchString(r.Version) || !sumRE.MatchString(r.SHA256) || r.Size <= 0 || r.Size > maxArchive {
+		return Release{}, errors.New("the VM image does not name a usable version of GitHub's runner")
+	}
+	return Release{Version: r.Version, URL: address(r.Version), SHA256: r.SHA256, Size: r.Size}, nil
+}
+
+func address(version string) string { return download + "v" + version + "/" + file(version) }
+
+func file(version string) string {
+	return "actions-runner-linux-" + arch() + "-" + version + ".tar.gz"
 }
 
 // Newer reports whether version a comes after b. What is no version is older than any.
@@ -132,10 +160,10 @@ func Latest(ctx context.Context) (r Release, err error) {
 	if !versionRE.MatchString(version) {
 		return r, fmt.Errorf("%.40q is not a version", found.Tag)
 	}
-	name := "actions-runner-linux-" + arch() + "-" + version + ".tar.gz"
+	name := file(version)
 	for _, f := range found.Assets {
 		sum, ok := strings.CutPrefix(f.Digest, "sha256:")
-		if f.Name == name && ok && sumRE.MatchString(sum) && f.URL == download+found.Tag+"/"+name && f.Size > 0 && f.Size <= maxArchive {
+		if f.Name == name && ok && sumRE.MatchString(sum) && f.URL == address(version) && f.Size > 0 && f.Size <= maxArchive {
 			return Release{version, f.URL, sum, f.Size, found.Published}, nil
 		}
 	}
@@ -168,47 +196,167 @@ func Withdrawn(ctx context.Context, version string) (bool, error) {
 	return false, fmt.Errorf("asking GitHub about its runner %s: %s", version, a.Status)
 }
 
-// Fetch downloads the archive to a file and checks it. The file is filled up to whole
-// sectors, because it becomes a VM's disk.
+// pace is what a download must bring within a minute. One that is slower would hold up
+// everything that waits for it.
+const pace = 256 << 10
+
+// steady ends a request that does not keep the pace.
+type steady struct {
+	io.Reader
+	watch *time.Timer
+	got   int
+}
+
+func (s *steady) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if s.got += n; s.got >= pace {
+		s.got = 0
+		s.watch.Reset(stall)
+	}
+	return n, err
+}
+
+// size is that of the file, filled up to whole sectors, because it becomes a VM's disk.
+func (r Release) size() int64 { return (r.Size + 511) / 512 * 512 }
+
+// here reports whether a file is the archive, from a try that failed later.
+func (r Release) here(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() != r.size() {
+		return false
+	}
+	h := sha256.New()
+	_, err = io.CopyN(h, f, r.Size)
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == r.SHA256
+}
+
+// Fetch downloads the archive to a file and checks it, unless it is there already. A
+// download that ended early goes on where it stopped, also after a restart: a slow line
+// can need several tries. The file appears only when all of it is there and right.
 func (r Release) Fetch(ctx context.Context, path string) (err error) {
+	if r.here(path) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
+	var stalled atomic.Bool
+	watch := time.AfterFunc(stall, func() { stalled.Store(true); cancel() })
 	defer func() {
+		watch.Stop()
 		if err != nil {
-			_ = os.Remove(path)
+			if stalled.Load() {
+				err = errors.New("the download stalled")
+			}
 			err = fmt.Errorf("downloading GitHub's runner %s: %w", r.Version, err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, time.Hour)
-	defer cancel()
+	// Named after the checksum, so that it never goes on with another file.
+	part := path + "." + r.SHA256 + partEnd
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for {
+		at, err := f.Seek(0, io.SeekEnd)
+		if err != nil {
+			return err
+		}
+		if at < r.Size {
+			err = r.some(ctx, f, at, path, watch)
+		}
+		if err == nil {
+			err = r.check(f)
+		}
+		if err == nil {
+			break
+		}
+		wrong := errors.Is(err, ErrWrong)
+		if at > 0 && (wrong || errors.Is(err, errRange)) {
+			// Only a file that came in one piece says something about the one at GitHub.
+			if err := f.Truncate(0); err != nil {
+				return err
+			}
+			watch.Reset(stall)
+			continue
+		}
+		if wrong || errors.Is(err, ErrGone) {
+			_ = os.Remove(part)
+		}
+		return err
+	}
+	// A VM reads it as another user, whatever this process's umask is. It is public.
+	if err := errors.Join(f.Chmod(0o644), f.Truncate(r.size())); err != nil {
+		return err
+	}
+	return os.Rename(part, path)
+}
+
+const partEnd = ".part"
+
+// errRange means that the server does not go on where it was asked to.
+var errRange = errors.New("the download cannot go on where it ended")
+
+// some makes one request, for what is missing in the file from a place on.
+func (r Release) some(ctx context.Context, f *os.File, at int64, path string, watch *time.Timer) error {
 	q, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
 	if err != nil {
 		return err
+	}
+	if at > 0 {
+		q.Header.Set("Range", fmt.Sprintf("bytes=%d-", at))
 	}
 	a, err := client.Do(q)
 	if err != nil {
 		return err
 	}
 	defer a.Body.Close()
-	if a.StatusCode != http.StatusOK {
+	switch {
+	case a.StatusCode == http.StatusNotFound:
+		return ErrGone
+	case at > 0 && a.StatusCode == http.StatusRequestedRangeNotSatisfiable,
+		a.StatusCode == http.StatusPartialContent && !strings.HasPrefix(a.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", at)):
+		return errRange
+	case at > 0 && a.StatusCode == http.StatusPartialContent:
+	case a.StatusCode == http.StatusOK: // all of it, whatever was asked for
+		if at, err = f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	default:
 		return errors.New(a.Status)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
+	// This one comes, so what is left of others only takes room.
+	old, _ := filepath.Glob(path + ".*" + partEnd)
+	for _, name := range append(old, path) {
+		if name != f.Name() {
+			_ = os.Remove(name)
+		}
+	}
+	_, err = io.Copy(f, io.LimitReader(&steady{Reader: a.Body, watch: watch}, r.Size-at+1))
+	return err
+}
+
+// check reports whether an open file is all of the archive.
+func (r Release) check(f *os.File) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	// A VM reads it as another user, whatever this process's umask is. It is public.
-	if err := f.Chmod(0o644); err != nil {
-		return errors.Join(err, f.Close())
-	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(a.Body, r.Size+1))
-	if err == nil && n != r.Size {
-		err = fmt.Errorf("it has not the %d bytes that GitHub names", r.Size)
+	n, err := io.Copy(h, f)
+	switch {
+	case err != nil:
+		return err
+	case n != r.Size:
+		return fmt.Errorf("%w: it has not the %d bytes that it should have", ErrWrong, r.Size)
+	case hex.EncodeToString(h.Sum(nil)) != r.SHA256:
+		return fmt.Errorf("%w: its checksum is wrong", ErrWrong)
 	}
-	if err == nil && hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
-		err = errors.New("its checksum is not the one that GitHub names")
-	}
-	if err == nil {
-		err = f.Truncate((r.Size + 511) / 512 * 512)
-	}
-	return errors.Join(err, f.Close())
+	return nil
 }

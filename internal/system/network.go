@@ -30,7 +30,7 @@ const units = "/etc/systemd/system/"
 
 func (in Install) tools() string { return filepath.Join(in.Paths.StateDir, "tools") }
 
-// The three units. The names of other firewalls and VPNs only set the order at
+// The four units. The names of other firewalls and VPNs only set the order at
 // boot; none of them has to exist.
 var (
 	netUnit = fmt.Sprintf(`[Unit]
@@ -48,6 +48,23 @@ ExecStop=%[2]s net-down
 [Install]
 WantedBy=multi-user.target
 `, app.Name, block.Helper)
+
+	// Not enabled: the root helper starts it with a VM, and it ends by itself. It must
+	// be the last thing to go when memory runs out.
+	watchUnit = fmt.Sprintf(`[Unit]
+Description=%[1]s: look after the firewall rules while job VMs run
+After=%[3]s
+PartOf=%[3]s
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=%[2]s watch
+Restart=on-failure
+RestartSec=1
+OOMScoreAdjust=-900
+ProtectHome=yes
+NoNewPrivileges=yes
+`, app.Name, block.Helper, block.NetUnit)
 
 	helperUnit = fmt.Sprintf(`[Unit]
 Description=%[1]s: start or stop a job VM
@@ -123,12 +140,14 @@ func (in Install) networkChanges() []change {
 	load.detail = "which runs at every boot:\n\n" + describeNetwork()
 	return append(all,
 		textFile(units+block.NetUnit, netUnit),
+		textFile(units+block.WatchUnit, watchUnit),
 		textFile(units+socketName, socketUnit(in.UID)),
 		textFile(units+helperName, helperUnit),
 		change{done: networkRuns, do: func() error { return nil }}, // decides whether the commands are needed
 		command("systemctl", "daemon-reload"),
 		load,
 		command("systemctl", "reload", block.NetUnit),
+		command("systemctl", "try-restart", block.WatchUnit), // it may run an older helper
 		command("systemctl", "enable", socketName),
 		command("systemctl", "restart", socketName),
 	)
@@ -144,7 +163,7 @@ func networkRuns() bool {
 }
 
 func (in Install) networkInstalled() bool {
-	for _, p := range []string{units + block.NetUnit, units + socketName, units + helperName, units + block.DriveUnit, block.Lib, block.State} {
+	for _, p := range []string{units + block.NetUnit, units + block.WatchUnit, units + socketName, units + helperName, units + block.DriveUnit, block.Lib, block.State} {
 		if _, err := os.Lstat(p); err == nil {
 			return true
 		}
@@ -164,15 +183,17 @@ func (in Install) networkRemoval() []change {
 	vms := command("systemctl", "stop", app.Name+"-vm-*.service")
 	vms.detail = "ends any job that still runs"
 	rules := stop(block.NetUnit)
-	rules.detail = "which deletes the nftables table \"" + block.Table + "\", takes back the one iptables rule,\nand turns packet forwarding off again if this program had turned it on"
+	rules.detail = "which deletes the nftables table \"" + block.Table + "\", takes back the one iptables rule,\nand turns packet forwarding off again if this program had turned it on.\nIt stays on if Docker, or another program with a network bridge, needs it by now; then the end says so"
+	watcher := command("systemctl", "stop", block.WatchUnit)
+	watcher.done = func() bool { _, err := os.Lstat(units + block.WatchUnit); return errors.Is(err, fs.ErrNotExist) }
 	return []change{
-		stop(socketName), vms, rules,
+		stop(socketName), vms, watcher, rules,
 		// systemd does not do that for a unit that failed to start, and does not
 		// say so if it went wrong.
 		{say: "make sure that these rules are gone", do: networkDown},
 		// Unmounts the drive that ./use-drive set up. What is on it stays there.
 		stop(block.DriveUnit), remove(units + block.DriveUnit), remove(block.DriveRule),
-		remove(units + block.NetUnit), remove(units + socketName), remove(units + helperName),
+		remove(units + block.NetUnit), remove(units + block.WatchUnit), remove(units + socketName), remove(units + helperName),
 		command("systemctl", "daemon-reload"),
 		remove(block.Lib), remove(block.State), remove(block.Run),
 		leftovers(),

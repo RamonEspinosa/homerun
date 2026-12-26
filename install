@@ -11,7 +11,7 @@
 # where mise is, or goes if it is missing (default ~/.local/bin/mise).
 set -eu
 
-MISE_VERSION=v2026.12.16
+MISE_VERSION=v2026.12.17
 
 die() { printf 'install: %s\n' "$*" >&2; exit 1; }
 
@@ -32,13 +32,13 @@ Then log in as NAME"
 
 case "$(uname -s)-$(uname -m)" in
   Linux-aarch64|Linux-arm64)
-    platform=linux-arm64 sum=884853a17131ca2ea2de6c418d5ac1c7307ac298203d18cb2e3444226ea297fc ;;
+    platform=linux-arm64 sum=c7d8159bbfa8539d91153066784d19de8f7c204f870dd2ad11f1bb12590dfb6a ;;
   Linux-x86_64)
-    platform=linux-x64 sum=93ceecf987ea3d09a4fc609ffca05e1d9ec2e368f2e6615c85003d9cb1bdc041 ;;
+    platform=linux-x64 sum=1329f4460fb0b3cb086a9ed41d638bc962061e2830371bbc2d3e2e9828c12da6 ;;
   Darwin-arm64)
-    platform=macos-arm64 sum=3ec9e272d3ece7deaa1170ffd962bea577cd5ed48ee26dcc1b7f7e821549824b ;;
+    platform=macos-arm64 sum=724274b42e33c104086a3c8b887f2272e6ed2e0deff399b8dab142645e808e4b ;;
   Darwin-x86_64)
-    platform=macos-x64 sum=934b31d4a875680fc4e1c5fb18b7328912c37f96e91473371e51a1f7bf0a9494 ;;
+    platform=macos-x64 sum=174bb2f94463dbd2513215d0792cc8e0df63c4e3c81c23c04f5bea011f81f080 ;;
   *) die "$(uname -s) on $(uname -m) is not supported; use Linux or macOS on ARM or x86, 64-bit" ;;
 esac
 

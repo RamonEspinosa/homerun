@@ -39,6 +39,20 @@ func addr(s string) netip.Addr { return netip.MustParseAddr(s) }
 
 var public = addr("203.0.113.7") // reserved for documentation
 
+// routes is what netstat prints on a Mac in a network with public addresses, with a
+// VPN to another one. 45.0.0.0/8 and 46.0.0.0/8 stand for such addresses.
+const routes = `Routing tables
+
+Internet:
+Destination        Gateway            Flags               Netif Expire
+default            45.99.0.1          UGScg                 en0
+45.99              link#6             UCS                   en0      !
+45.99.0.1          2:0:0:0:0:1        UHLWIir               en0   1182
+46.1.4/22          10.8.0.1           UGSc                utun4
+127                127.0.0.1          UCS                   lo0
+192.168.64         link#22            UC              bridge100      !
+`
+
 func newRig(t *testing.T) *rig {
 	t.Helper()
 	bin := t.TempDir()
@@ -59,6 +73,7 @@ func newRig(t *testing.T) *rig {
 		Rights: func(string) error { return nil },
 		Room:   func(string, string, int, int) (int, error) { return 0, nil },
 		Public: func(context.Context) (netip.Addr, error) { return public, nil },
+		Routes: func(context.Context) (string, error) { return routes, nil },
 		Check: func(context.Context) (*proof.Check, error) {
 			return proof.NewFor(proof.Targets{Host: []netip.Addr{addr("192.0.2.1")}, Public: public, Routers: []netip.Addr{addr("192.0.2.2")},
 				Tailscale: []netip.Addr{addr("100.100.100.100")}, IPv6: []netip.Addr{addr("2001:db8::1")},
@@ -686,6 +701,65 @@ func TestEachCheckBlocksThePublicAddressOfNow(t *testing.T) {
 	}
 	if !strings.Contains(last, "203.0.113.99/32") {
 		t.Errorf("the check ran with %s", last)
+	}
+}
+
+func TestNetworksWithPublicAddressesAreBlocked(t *testing.T) {
+	r := newRig(t)
+	r.prepare(Linux)
+	r.must(runner.Gate(context.Background(), r.b))
+	runs := func() (out []string) {
+		for line := range strings.Lines(r.calls()) {
+			if strings.HasPrefix(line, "run ") {
+				out = append(out, line)
+			}
+		}
+		return out
+	}
+	all := runs()
+	if len(all) == 0 {
+		t.Fatal("no VM started")
+	}
+	for _, line := range all {
+		_, list, _ := strings.Cut(line, "--net-softnet-block=")
+		blocked := strings.Split(strings.Fields(list)[0], ",")
+		for _, want := range []string{"@host", "192.168.0.0/16", "45.99.0.0/16", "46.1.4.0/22"} {
+			if !slices.Contains(blocked, want) {
+				t.Errorf("%s is not blocked: %v", want, blocked)
+			}
+		}
+		for _, no := range []string{"0.0.0.0/0", "192.168.64.0/24"} { // the internet; blocked already
+			if slices.Contains(blocked, no) {
+				t.Errorf("%s is in the list: %v", no, blocked)
+			}
+		}
+	}
+	for what, f := range map[string]func(context.Context) (string, error){
+		"no netstat":   func(context.Context) (string, error) { return "", errors.New("it is missing") },
+		"other format": func(context.Context) (string, error) { return routes + "?? link#1 UCS en0\n", nil },
+	} {
+		r.b.o.Routes = f
+		if err := r.b.TestJob(context.Background(), 2, 2048); err == nil || !strings.Contains(err.Error(), "networks of this Mac") {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if now := runs(); len(now) != len(all) {
+		t.Error("a VM started without the list of networks")
+	}
+	r.must(r.b.DestroyAll(context.Background()))
+}
+
+func TestNetworkArgs(t *testing.T) {
+	net := netip.MustParsePrefix
+	got := networkArgs([]netip.Addr{addr("10.0.0.5"), addr("45.99.0.7"), addr("2001:db8::1"), public},
+		[]netip.Prefix{net("45.99.0.0/16"), net("46.1.4.0/22"), net("192.168.64.0/24"), net("0.0.0.0/1")})
+	want := "--net-softnet-block=@host"
+	for _, p := range network.Forbidden {
+		want += "," + p.String()
+	}
+	want += ",45.99.0.0/16,46.1.4.0/22,0.0.0.0/1,45.99.0.7/32,203.0.113.7/32"
+	if len(got) != 2 || got[0] != "--net-softnet" || got[1] != want {
+		t.Errorf("%v\nnot %s", got, want)
 	}
 }
 

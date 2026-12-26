@@ -1183,6 +1183,61 @@ func TestStartProblemEndsWithItsJob(t *testing.T) {
 	})
 }
 
+// The same while another job of the repo runs on, which can take hours.
+func TestStartProblemEndsWithItsJobNextToABusyRunner(t *testing.T) {
+	timing := fast
+	timing.RetryMin, timing.RetryMax = time.Hour, time.Hour
+	r := start(t, newHub(), fake.New(), nil, timing)
+	r.hub.jobs["o/a"] = 1
+	r.apply(2, "l", "o/a")
+	r.live(1)
+	started := Report{Started: []string{r.backend.Live()[0].Name()}}
+	r.until("the runner is up", func() bool { _, rs := r.d.Status(); return len(rs) == 1 && rs[0].State != "starting" })
+	problem := func() string { ts, _ := r.d.Status(); return ts[0].Problem }
+
+	r.backend.FailStarts(fake.ErrStart)
+	r.hub.set("o/a", 2, started)
+	r.until("the problem shows", func() bool { _, rs := r.d.Status(); return problem() != "" && len(rs) == 1 })
+	r.hub.set("o/a", 2, started)
+	if problem() == "" {
+		t.Error("the problem is hidden while a job lacks a runner")
+	}
+	// The next try is under way, and nobody knows yet whether it works.
+	r.d.mu.Lock()
+	r.d.runs["m-try"] = &run{name: "m-try", target: "o/a", since: time.Now()}
+	r.d.mu.Unlock()
+	r.hub.set("o/a", 2, started)
+	if problem() == "" {
+		t.Error("the problem is hidden by a runner that is not up")
+	}
+	r.d.mu.Lock()
+	delete(r.d.runs, "m-try")
+	r.d.mu.Unlock()
+
+	r.hub.set("o/a", 1, started) // cancelled
+	if p := problem(); p != "" {
+		t.Errorf("status still says %q", p)
+	}
+}
+
+// A start can fail after its job was cancelled. GitHub then has no more news.
+func TestStartProblemWithoutAJobEndsByItself(t *testing.T) {
+	r := start(t, newHub(), fake.New(), nil, fast)
+	r.hub.jobs["o/a"] = 1
+	r.apply(2, "l", "o/a")
+	r.live(1)
+	r.until("the runner is up", func() bool { _, rs := r.d.Status(); return len(rs) == 1 && rs[0].State != "starting" })
+	r.d.mu.Lock()
+	x := r.d.targets["o/a"]
+	r.d.mu.Unlock()
+	wait := r.d.fail(x, fake.ErrStart) // as run does
+	r.d.mu.Lock()
+	x.notBefore = time.Now().Add(wait)
+	r.d.mu.Unlock()
+	r.d.again(wait + time.Millisecond)
+	r.until("the problem is gone", func() bool { ts, _ := r.d.Status(); return ts[0].Problem == "" && ts[0].State == "listening" })
+}
+
 // A count that began before a job ended still includes it.
 func TestOldCountStartsNoExtraRunner(t *testing.T) {
 	timing := fast

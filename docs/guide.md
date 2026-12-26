@@ -2,7 +2,7 @@
 
 The [README](../README.md) says what `homerun` is for and has the commands of the quick start. This page has the rest. Nobody but the maintainer has reported using it yet.
 
-[Costs](#what-it-costs) · [Safety](#what-is-protected-and-what-is-not) · [Public repos](#public-repos) · [Speed](#how-fast-it-is) · [Set up](#set-up) · [Move a project](#move-a-project) · [Back to GitHub's runners](#go-back-to-githubs-runners) · [Daily use](#daily-use) · [The token](#the-token) · [Disk space](#disk-space) · [Updates](#updates) · [Uninstall](#uninstall) · [Problems](#if-something-is-wrong) · [More pages](#more-pages) · [Licences of the parts](#licences-of-the-parts)
+[Costs](#what-it-costs) · [Safety](#what-is-protected-and-what-is-not) · [Public repos](#public-repos) · [Speed](#how-fast-it-is) · [homerun or Fireactions](#homerun-or-fireactions) · [Set up](#set-up) · [Move a project](#move-a-project) · [Back to GitHub's runners](#go-back-to-githubs-runners) · [Daily use](#daily-use) · [The token](#the-token) · [Disk space](#disk-space) · [Updates](#updates) · [Uninstall](#uninstall) · [Problems](#if-something-is-wrong) · [More pages](#more-pages) · [Licences of the parts](#licences-of-the-parts)
 
 ## What it costs
 
@@ -17,7 +17,7 @@ The program is free. You need a machine, and some time once: on ARM, most of it 
 - A job can read the secrets that its workflow gets, as on GitHub.
 - A job uses your internet connection, from your home address, and can use all of its speed.
 - Whoever can push to the default branch can put something bad into that repo's cache. `homerun cache clear owner/repo` deletes it.
-- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), that is everybody.
+- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only private repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), anybody can send code.
 - A new version of `homerun` that installs itself has your account on that machine, as with any program that updates itself. See [Updates](#updates).
 - The GitHub token stays on the machine, readable only by you. It can change the settings of the repos in it, because GitHub has no narrower permission for the runners of a repo. For an organization there is one, which `homerun` then asks for; that is not tested.
 
@@ -25,7 +25,9 @@ The program is free. You need a machine, and some time once: on ARM, most of it 
 
 ## Public repos
 
-Anyone can open a pull request against a public repo, so a stranger's code can run on your machine. It runs inside a VM, but the points above apply to it too, and GitHub [advises against](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) self-hosted runners for public repos. GitHub's standard runners are free for them. The safest is a machine that serves no private repos and holds nothing else. [All the risks, and what `homerun` does about them](network-block.md#public-repos).
+**Not advised:** `homerun` is new and has had no security review. Use it only for private repos whose writers you trust.
+
+Anyone can open a pull request against a public repo, so a stranger's code can run on your machine. It runs inside a VM, but the points above apply to it too, and GitHub [advises against](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) self-hosted runners for public repos. GitHub's standard runners are free for them. If you serve one anyway, the safest is a machine that serves no private repos and holds nothing else. [All the risks, and what `homerun` does about them](network-block.md#public-repos).
 
 If you still want it:
 
@@ -51,6 +53,24 @@ Caches make later runs faster. How your machine compares with GitHub's depends o
 | The same job on the Pi's SD card | 874 to 1032 s | 586 and 626 s |
 
 The build of the VM image takes up to an hour on a Raspberry Pi. On Intel and AMD you need none; there it took 25 minutes on the laptop.
+
+## homerun or Fireactions
+
+[Fireactions](https://github.com/hostinger/fireactions) also runs GitHub Actions jobs in throwaway Firecracker VMs. This compares `homerun` with the Fireactions docs and source of 26 December 2026 (v2.2.2). Look there for changes since.
+
+| | homerun | Fireactions |
+|---|---|---|
+| Made for | A person with a spare Linux machine | An organization with [a Linux server](https://fireactions.io/latest/help/faq/), physical or a VM with nested virtualization |
+| Repos of personal accounts | Yes | [No](https://fireactions.io/latest/user-guide/overview/#requirements) ([source](https://github.com/hostinger/fireactions/blob/v2.2.2/server/config.go#L46), [open request](https://github.com/hostinger/fireactions/issues/299)) |
+| Organizations | Built, not tested | Yes |
+| Storage | Normal disk space | [A dedicated block device](https://fireactions.io/latest/user-guide/installation/#prerequisites), which setup wipes |
+| Home network | Blocked, and checked before taking jobs, with [known gaps](network-block.md#what-it-does-not-prevent) | No block in [the documented setup](https://fireactions.io/latest/user-guide/installation/#configure-cni-network) |
+| Cache between jobs | Built in | [Not built in](https://fireactions.io/latest/); a [Docker registry mirror](https://fireactions.io/latest/tutorials/docker-registry-mirror/) can be added |
+| VM image | [Built on your machine](#the-vm-image) | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
+| Monitoring | `homerun status` and `homerun jobs` | [Prometheus metrics](https://fireactions.io/latest/user-guide/metrics/), and [commands](https://fireactions.io/latest/reference/cli/) such as `fireactions ps` |
+| Track record | New and early; no use reported beyond its maintainer | [Since 2023](https://github.com/hostinger/fireactions/commit/b9960186c7eb695fbb0a8c59f8194d8604e72ee4), [used in production](https://fireactions.io/latest/user-guide/overview/#is-it-ready-for-production) at Hostinger; its docs still call it early |
+
+**Fireactions is the better choice** for an organization with a server and a disk to give it, above all if you want metrics or a tool with a longer record. **`homerun` is the better choice** for the repos of a personal account, or for a machine in your home network. For an organization's repos on a machine at home, weigh the two: `homerun` blocks the home network but is not tested with organizations, and with Fireactions you have to block it yourself.
 
 ## Set up
 
@@ -87,13 +107,13 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 | Your job uses | Here |
 |---|---|
-| `services:`, `docker build`, Compose | Works; as a service, only Redis was tried. Images from Docker Hub count towards [its limit](https://docs.docker.com/docker-hub/usage/pulls/) for your own internet address, see [Problems](#if-something-is-wrong) |
+| `services:`, `docker build`, Compose | Works; as a service, Redis, Postgres and MySQL were tried. Images from Docker Hub count towards [its limit](https://docs.docker.com/docker-hub/usage/pulls/) for your own internet address, see [Problems](#if-something-is-wrong) |
 | Node, Python, Go, Java | Keep your `setup-*` steps. The `cache:` option was tried with `setup-node` and `setup-go`. Node 24 and Python 3 are there without them. Jobs run on Ubuntu 26.04, for which `setup-python` has only newer releases: ask for `3.13`, not for an old `3.13.2` |
-| Browser tests with Playwright | Chromium works after `npx playwright install --with-deps chromium`; no browser is preinstalled. The browser stays for the next run, but `--with-deps` installs its system packages again every time. Firefox and WebKit are not tested |
+| Browser tests with Playwright | Chromium, Firefox and WebKit work after `npx playwright install --with-deps chromium`, or `firefox` or `webkit`; no browser is preinstalled. The browser stays for the next run, but `--with-deps` installs its system packages again every time |
 | Jobs with `container:` | Works, also with `services:` |
 | Artifacts between jobs, a matrix | Works |
-| `setup-buildx-action`, `build-push-action` | Building works, also for two platforms. Add `driver: docker` under the `with:` of `setup-buildx-action`, or no layers stay for the next run. Pushing to a registry is not tested |
-| Reusable workflows | Works from the same repo. From another repo is not tested |
+| `setup-buildx-action`, `build-push-action` | Building works, also for two platforms. Add `driver: docker` under the `with:` of `setup-buildx-action`, or no layers stay for the next run. Pushing to GitHub's registry works, after `docker/login-action` and with `packages: write` under the job's `permissions:`. Other registries are not tested |
+| Reusable workflows | Works, from the same repo and from a public one, if you can tell it which runner to use. From another private repo is not tested |
 | Android builds and unit tests | Intel and AMD (x86) machines only, with more memory: [android.md](android.md) |
 | Other tools, such as cloud programs | Install them in a step. There are far fewer than on GitHub: git, gcc, `gh`, `jq`, `yq`, Docker and the usual basics |
 | Images for the other processor | Works through emulation, but slowly |
@@ -101,7 +121,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 | Deploying to a device in your home network | Does not work: jobs cannot reach it |
 | Windows, macOS | Leave the job on GitHub's runners |
 
-The rows with `container:`, Playwright, `setup-*`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job. They were not tried on ARM machines or with the default job size.
+The rows with `container:`, Playwright, `setup-node`, `setup-python`, `setup-go`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job and with the default size of 2 CPUs and 3 GB. Postgres, MySQL, Firefox, WebKit, the push to a registry and the workflow from another repo were tried there with the default size only. All of them passed, so none needs more than the default, but these were small tests: a large project may need [more](#more-or-bigger-jobs). `setup-java` was tried only for [Android](android.md), with 4 CPUs and 8 GB. On a Raspberry Pi, all of these passed too, with 2 CPUs and 2 GB per job, except `setup-java`, which was not tried there. To try them on your machine, use [test/compat/compat.yml](../test/compat/compat.yml).
 
 **On ARM machines**, programs that exist only for x86 do not run directly. `ubuntu-latest` has an x86 processor.
 
@@ -118,7 +138,101 @@ A job gets 2 CPUs and 3 GB of memory unless you [change that](#more-or-bigger-jo
 
 Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's included usage. To come back, add it again.
 
-**If the machine is off, jobs do not move by themselves.** After you delete the variable, cancel the runs that wait and start new ones, for example with a new push. Whether *Re-run* picks up the change is not tested.
+**If the machine is off, jobs do not move by themselves.** They wait, and fail after 24 hours. These steps need only GitHub's own tool [`gh`](https://cli.github.com), on any computer where you are logged in with it (`gh auth login`), so they also work when the machine cannot be reached.
+
+**1. Switch the repo.** Put your repo in place of `owner/repo`. If you chose another label or have several sizes, first note what is set, because you need it for the way back:
+
+```sh
+gh variable list -R owner/repo
+```
+
+Then:
+
+```sh
+# New runs use GitHub's runners
+gh variable delete CI_RUNNER -R owner/repo
+
+# New runs use the machine again (ci-linux-arm64 on ARM)
+gh variable set CI_RUNNER --body ci-linux-x64 -R owner/repo
+```
+
+A [size of its own](#a-size-of-its-own-for-some-jobs) has its own variable, so switch that, too. For the size `large`:
+
+```sh
+gh variable delete CI_RUNNER_LARGE -R owner/repo
+
+# The machine again (ci-linux-arm64-large on ARM)
+gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R owner/repo
+```
+
+**For several repos**, list them once. If a variable is not there, `gh` says so and the loop goes on:
+
+```sh
+# All to GitHub's runners
+for repo in owner/one owner/two owner/three; do
+  for name in CI_RUNNER CI_RUNNER_LARGE; do
+    gh variable delete "$name" -R "$repo"
+  done
+done
+```
+
+To bring them all back, set the label in the first line: `ci-linux-x64`, or `ci-linux-arm64` on ARM. Leave out the line with `CI_RUNNER_LARGE` if you have no size `large`:
+
+```sh
+label=ci-linux-x64
+for repo in owner/one owner/two owner/three; do
+  gh variable set CI_RUNNER --body "$label" -R "$repo"
+  gh variable set CI_RUNNER_LARGE --body "$label-large" -R "$repo"
+done
+```
+
+**2. Cancel the runs that wait.** They keep the old label. A run in which other jobs have begun already can be listed as `in_progress`:
+
+```sh
+gh run list -R owner/repo --status queued --limit 100
+gh run list -R owner/repo --status in_progress --limit 100
+gh run cancel RUN_ID -R owner/repo
+```
+
+If a run does not end, add `--force` to the last line.
+
+**3. Start them again.** A re-run picks up the changed variable. This was tried from the machine to GitHub's runners. The run must have ended first:
+
+```sh
+gh run rerun RUN_ID -R owner/repo            # all jobs
+gh run rerun RUN_ID --failed -R owner/repo   # only those that were cancelled or failed
+```
+
+*Re-run* on GitHub's page does the same. For a new run instead:
+
+- **After a push:** push again. `git commit --allow-empty -m "Run CI again"` makes a commit without changes, which does not start workflows that are limited to some `paths`.
+- **For a pull request:** push to its branch, or close and reopen it. Reopening starts workflows that do not limit the `types` of `pull_request`.
+- **With `workflow_dispatch` in the workflow:** `gh workflow run ci.yml -R owner/repo --ref BRANCH`.
+
+### Get an alert when the machine is off
+
+`homerun` can call a URL every 5 minutes while the machine can take jobs. A monitoring service that expects these pings alerts you when they stop: the machine is off or offline, the network check failed, the token has expired, or one of the repos has a problem. Long jobs and updates do not stop them. This is off until you set a URL.
+
+With [Healthchecks.io](https://healthchecks.io), as an example; it has a free plan, and was not tried with `homerun`:
+
+1. Create a check there. Set its period to 5 minutes and its grace time to 1 hour. A restart or an update then causes no alert, and you still have most of the 24 hours.
+2. Choose where its alerts go, such as your email.
+3. Copy the check's ping URL. On the machine, run this and paste it:
+
+   ```sh
+   homerun ping set
+   ```
+
+4. After a minute, `homerun status` says whether the last ping worked. Look at the check on Healthchecks.io, too: it must show the ping. That service also answers with a success if it does not know the URL.
+
+To see an alert once, turn the machine off for longer than the grace time.
+
+- **What is sent:** a plain `GET` request without names of repos or jobs. The service sees your internet address, and that the program is `homerun`.
+- **The URL is a secret:** whoever has it can send pings, and hide that your machine is off. `homerun` stores it readable only by you, and shows it neither in `status` nor in the log.
+- **A ping that fails** changes nothing for jobs. It is tried again after a minute.
+- **To turn it off:** `homerun ping off`. Also pause or delete the check, or it alerts you. The same goes for a planned break and before you uninstall `homerun`.
+
+Another service works if it accepts `GET` and answers with a success, without sending the request on to another URL.
 
 ## Daily use
 
@@ -130,12 +244,15 @@ Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's
 | `homerun login` | Renews or switches the GitHub credential |
 | `homerun config` | Shows or changes settings |
 | `homerun size` | Gives some jobs more CPU and memory than others |
+| `homerun ping` | Turns [alerts for a machine that is off](#get-an-alert-when-the-machine-is-off) on or off |
 | `homerun cache clear` | Deletes caches, for the repos named or with `--all` |
 | `homerun test` | Checks again that jobs can run safely |
 | `homerun update` | Installs the newest signed release now, which otherwise happens by itself |
 | `homerun uninstall` | Removes `homerun` from this machine and from GitHub |
 
 Changes apply within seconds and never interrupt running jobs. Every command explains itself with `--help`.
+
+Below its list, `homerun jobs` estimates what the remembered jobs of private repos, at most 100, would cost on GitHub's standard runners, with each job rounded up to a full minute. It is not what you saved: your plan's included usage may have covered some of it, and GitHub's machines may be faster or slower than yours.
 
 ### Another repo
 
@@ -204,7 +321,7 @@ On Ubuntu, the `sysctl` line of [step 3](../README.md#quick-start) comes first. 
 First delete `CI_RUNNER` in every repo, or their jobs wait for a machine that is gone. Then run `homerun uninstall`. While jobs run it refuses; `--force` ends them. Delete by hand what it leaves:
 
 - `~/.cache/homerun-build`.
-- The token on GitHub, under **Settings > Developer settings > Personal access tokens**.
+- The token on GitHub, under **Settings > Developer settings > Personal access tokens**. It works until you do; the uninstall ends with a link.
 - The folder you cloned. **Look first:** it may hold work of your own.
 - What `./install` may have added: `mise` in `~/.local/bin`, the Go that it downloaded, a `PATH` line in your shell's profile, and the folders `~/go`, `~/.cache/go-build`, `~/.cache/mise`, `~/.local/share/mise` and `~/.local/state/mise`. If you use Go or mise for anything else, keep them.
 

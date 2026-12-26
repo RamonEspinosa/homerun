@@ -68,6 +68,7 @@ Every VM starts with Softnet, which stands between the VM and the Mac's network.
 
 - **Home network, Tailscale and other private ranges:** the same list as on Linux.
 - **The Mac itself:** its address on the VM's network (`@host`), all ports. By default Softnet leaves that open, so a job could reach file sharing or AirPlay.
+- **Networks that the Mac has a route to,** also with public addresses: a home or office network that uses such, or one behind a VPN. They are read from `netstat` just before a VM starts; if that fails, it does not start.
 - **Your public address,** because routers often answer on it from inside, too.
 - **IPv6:** Softnet drops everything but IPv4.
 
@@ -78,7 +79,9 @@ Before any job, `homerun` starts a Linux VM with exactly these rules, tries all 
 Differences from Linux:
 
 - The check runs in a Linux VM. macOS VMs get the same rules, but the check does not run inside one.
-- When the Mac moves to a network where it gets the same address and router, the check is not repeated. The blocked ranges do not depend on the network, and the public address is looked up again for each check, and for a new VM when the last look is over five minutes old.
+- When the Mac moves to a network where it gets the same address and router, the check is not repeated. The networks of the Mac are read again for each new VM, and the public address is looked up again for each check, and for a new VM when the last look is over five minutes old.
+- A running VM keeps the list it was started with. On Linux, a reload of the rules also reaches running VMs. So a VPN that connects during a job is not blocked for that job if it leads to public addresses. Private ranges always are.
+- The check does not try the networks behind other routes. A VPN that takes all traffic with two routes for half of the internet each (`0/1` and `128.0/1`) blocks everything: the check then fails and no job runs.
 - The number of connections per VM is not limited.
 
 Softnet needs to start as root. `setup` gives the program that right with `sudo`, as its documentation describes; it drops the right once it runs. `brew upgrade` would take it away, so `setup` pins Softnet. To update it: `brew unpin softnet && brew upgrade softnet`, then `homerun setup`.

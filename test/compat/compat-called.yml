@@ -1,0 +1,16 @@
+# Called by compat.yml, to try a reusable workflow from the same repo.
+name: Compatibility, called
+on:
+  workflow_call:
+    inputs:
+      word:
+        type: string
+        required: true
+permissions:
+  contents: read
+jobs:
+  called:
+    runs-on: ci-linux-x64
+    timeout-minutes: 5
+    steps:
+      - run: test "${{ inputs.word }}" = hello

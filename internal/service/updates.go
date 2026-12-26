@@ -51,6 +51,8 @@ type updates struct {
 	mu      sync.Mutex
 	working bool // in the background
 	next    time.Time
+	// prepareAt is the next try to get the runner for a newer image.
+	prepareAt time.Time
 
 	since  time.Time // when something began to wait for a quiet moment
 	held   bool      // new jobs are held back
@@ -130,7 +132,8 @@ func (x *updates) step(ctx context.Context, s *service, gate error) (restart boo
 
 	program, img := x.Ready(st, false)
 	download := x.wantsRoom(st)
-	if !program && !img && !download || !auto && !st.Now || now.Before(x.paused) {
+	prepare := x.WantsRunner(st)
+	if !program && !img && !download && !prepare || !auto && !st.Now || now.Before(x.paused) {
 		x.since = time.Time{}
 		x.hold(s, false)
 		return false
@@ -145,6 +148,10 @@ func (x *updates) step(ctx context.Context, s *service, gate error) (restart boo
 	}
 	if download { // only a machine that is never free needs more than to wait
 		x.hold(s, hurry)
+		return false
+	}
+	if !program && !img { // jobs never wait for the runner of an image that is not in use
+		x.hold(s, false)
 		return false
 	}
 	if !x.isQuiet(s, st.Now || hurry) {
@@ -175,7 +182,9 @@ func (x *updates) judge(st update.State, s *service, gate error, passed time.Dur
 	why := ""
 	switch {
 	case st.Trial == nil: // a command confirmed it
-	case s.d != nil && s.revision != "" && s.problem == "" && !s.recheck, st.Trial.Off && t > x.t.Alive:
+	case s.d != nil && s.revision != "" && s.problem == "" && !s.recheck,
+		// Without a runner, the only image that works may be the one before.
+		st.Trial.Off && t > x.t.Alive && !errors.Is(gate, runner.ErrUnprepared):
 		if err := x.Confirm(); err != nil {
 			return false // again in the next step
 		}
@@ -236,6 +245,33 @@ func (x *updates) background(ctx context.Context, st update.State, s *service, a
 				k.MakeRoom(x.Missing(st))
 			}
 			return x.GetImage(ctx, nil)
+		}
+	case x.WantsRunner(st) && !time.Now().Before(x.prepareAt):
+		b, ok := s.backend.(runner.ImagePreparer)
+		if !ok {
+			return
+		}
+		patient := x.since.IsZero() || time.Since(x.since) <= x.t.Patient
+		x.prepareAt = time.Now().Add(x.t.Retry)
+		do = func() error {
+			var wait error
+			err := x.GetRunner(func(dir string) (bool, error) {
+				err := b.PrepareImage(ctx, dir, patient)
+				if errors.Is(err, runner.ErrNotNow) && patient {
+					wait = err // for a job's end, so status need not name it
+					return false, nil
+				}
+				return errors.Is(err, runner.ErrUnfit), err
+			})
+			// Its failures concern nothing else, so other updates do not wait for them.
+			if wait != nil || errors.Is(err, update.ErrBusy) {
+				x.mu.Lock()
+				x.prepareAt = time.Now().Add(x.t.Quiet)
+				x.mu.Unlock()
+			} else if err != nil && ctx.Err() == nil {
+				x.log.Warn("no newer VM image yet", "reason", err)
+			}
+			return nil
 		}
 	default:
 		return

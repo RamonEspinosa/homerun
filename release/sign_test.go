@@ -477,11 +477,11 @@ func TestSignerIsMadeOnlyInASafePlace(t *testing.T) {
 // say so. It never loses its program.
 func TestSignLeavesTheImageOutOnlyWhenTold(t *testing.T) {
 	r, folder := signing(t)
-	r.build("arm64")
+	r.build("x86_64")
 	if out, err := r.run("release/publish.sh", "--program", "v1.0.1", "--without-image"); err == nil || !strings.Contains(out, "has no image") {
 		t.Errorf("nothing to leave out: %v %s", err, out)
 	}
-	r.list("with", "--program", "v1.0.1", "--image", "arm64")
+	r.list("with", "--program", "v1.0.1", "--image", "x86_64")
 	if out, err := r.sign(folder, "1", "with", "--without-image"); err == nil || !strings.Contains(out, "but the list has an image") {
 		t.Errorf("%v %s", err, out)
 	}
@@ -490,7 +490,7 @@ func TestSignLeavesTheImageOutOnlyWhenTold(t *testing.T) {
 		t.Fatal(err, out)
 	}
 	r.merge(out)
-	if out, err := r.run("release/publish.sh", "--image", "arm64", "--without-image"); err == nil || !strings.Contains(out, "exclude each other") {
+	if out, err := r.run("release/publish.sh", "--image", "x86_64", "--without-image"); err == nil || !strings.Contains(out, "exclude each other") {
 		t.Errorf("%v %s", err, out)
 	}
 	good, _ := os.ReadFile(filepath.Join(r.dir, release.IndexPath))
