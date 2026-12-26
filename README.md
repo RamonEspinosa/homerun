@@ -23,6 +23,15 @@ Yes, if:
 
 If your repos are public, GitHub's standard runners are [free for you](https://docs.github.com/en/actions/concepts/billing-and-usage); `homerun` serves them only if you allow it with `homerun repo add owner/repo --public`: strangers' code can then run on your machine, [inside a VM](docs/guide.md#public-repos).
 
+## homerun or Fireactions?
+
+[Fireactions](https://github.com/hostinger/fireactions) also runs each job in a throwaway Firecracker VM.
+
+- **Take Fireactions** if your repos belong to an organization and you have a server with a spare disk for it. It is the better choice there: Hostinger uses it in production, its VM images are ready to download, and it has Prometheus metrics.
+- **Take `homerun`** if your repos belong to your personal account, which Fireactions does not support, or if the machine is in your home: `homerun` blocks jobs from your home network and needs no disk of its own.
+
+[Compared point by point](docs/guide.md#homerun-or-fireactions), as of 26 December 2026.
+
 ## Quick start
 
 For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
