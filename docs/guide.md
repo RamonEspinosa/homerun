@@ -196,7 +196,7 @@ gh run cancel RUN_ID -R owner/repo
 
 If a run does not end, add `--force` to the last line.
 
-**3. Start them again.** A re-run picks up the changed variable, in both directions. It needs the run to have ended:
+**3. Start them again.** A re-run picks up the changed variable. This was tried from the machine to GitHub's runners. The run must have ended first:
 
 ```sh
 gh run rerun RUN_ID -R owner/repo            # all jobs
