@@ -51,6 +51,12 @@ To show that the test notices a missing block, run the following in the folder f
 sudo test/drill.sh "$HOME/.local/bin/homerun"
 ```
 
+To show that the block holds when its parts are removed or killed while a VM runs, run this one, too. It asks first, takes about 10 minutes and leaves the rules of other programs alone. The last line should be `DRILL PASSED`.
+
+```sh
+sudo test/network-drill.sh "$HOME/.local/bin/homerun"
+```
+
 ## What was tried
 
 One Raspberry Pi with Debian 12 runs real jobs this way, also after a restart, beside Docker and Tailscale. The rules were tested against imitations of Docker, Tailscale and a home router, too. Other devices and systems were not tried.
