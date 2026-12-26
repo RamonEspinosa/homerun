@@ -27,7 +27,6 @@ func lacking(t *testing.T, try string, get func(ghrunner.Release) error) (rig, *
 	r.o.Files = func() (Files, error) {
 		return Files{Image: image.Image{Manifest: image.Manifest{Contract: 2, BootArgs: "quiet", ImageVersion: "2026.01.02", Runner: first}}}, nil
 	}
-	r.runnerTimes.First, r.runnerTimes.Again = time.Minute, 20*time.Millisecond
 	fetch := r.fetch
 	r.fetch = func(ctx context.Context, n ghrunner.Release, to string) error {
 		if err := get(n); err != nil {
@@ -36,6 +35,14 @@ func lacking(t *testing.T, try string, get func(ghrunner.Release) error) (rig, *
 		return fetch(ctx, n, to)
 	}
 	return r, g
+}
+
+// names installs another image, which names this runner.
+func (r rig) names(version string) {
+	first := &image.Runner{Version: version, File: image.File{Size: 7, SHA256: strings.Repeat("b", 64)}}
+	r.o.Files = func() (Files, error) {
+		return Files{Image: image.Image{Manifest: image.Manifest{Contract: 2, BootArgs: "quiet", ImageVersion: "2026.02.02", Runner: first}}}, nil
+	}
 }
 
 func (r rig) ask(t *testing.T, keep bool) {
@@ -103,7 +110,7 @@ func TestAWrongFirstRunnerIsNeverUsed(t *testing.T) {
 		if s := r.state(); s.Good != nil || s.Next != nil || s.Problem == "" {
 			t.Errorf("%s: %+v", name, s)
 		}
-		if _, err := os.Stat(filepath.Dir(r.o.Runners.Path("2.300.0"))); err == nil {
+		if _, err := os.Stat(filepath.Dir(r.o.Runners.Making())); err == nil {
 			t.Errorf("%s: the disk is still there", name)
 		}
 	}
@@ -191,20 +198,19 @@ func TestANewerImageBringsItsRunner(t *testing.T) {
 	if err := r.Prepare(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	first := &image.Runner{Version: "2.310.0", File: image.File{Size: 7, SHA256: strings.Repeat("a", 64)}}
-	r.o.Files = func() (Files, error) {
-		return Files{Image: image.Image{Manifest: image.Manifest{Contract: 2, BootArgs: "quiet", ImageVersion: "2026.02.02", Runner: first}}}, nil
-	}
+	r.names("2.310.0")
 	broken.Store(true)
-	if err := r.Prepare(t.Context()); err != nil || r.state().Good.Version != "2.300.0" {
-		t.Errorf("%v %+v", err, r.state())
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Error(err)
+	}
+	r.runnerTimes.Retry = 20 * time.Millisecond
+	r.ask(t, false)
+	r.until(t, "it failed", func() bool { return r.state().Problem != "" })
+	if s := r.state(); s.Good == nil || s.Good.Version != "2.300.0" {
+		t.Errorf("%+v", s)
 	}
 	broken.Store(false)
-	time.Sleep(2 * r.runnerTimes.Again)
-	if err := r.Prepare(t.Context()); err != nil || r.state().Good.Version != "2.310.0" {
-		t.Errorf("%v %+v", err, r.state())
-	}
-	r.ask(t, false)
+	r.until(t, "the newer one is here", func() bool { r.mu.Lock(); defer r.mu.Unlock(); return r.runners.Good.Version == "2.310.0" })
 	if v := r.start(t, "m-1"); v.RunnerVersion != "2.310.0" {
 		t.Error(v.RunnerVersion)
 	}
@@ -276,5 +282,196 @@ func TestAnImageWithARunnerNeedsNothing(t *testing.T) {
 	r.configure(t, false)
 	if v := r.start(t, "m-1"); v.RunnerVersion != "2.300.0" || v.disk != nil {
 		t.Error(v.RunnerVersion, v.disk)
+	}
+}
+
+// A state change while a new runner is tried must not take its disk away, nor the one of
+// the runner that jobs have.
+func TestAStateChangeLeavesTheRunnerThatIsBeingMade(t *testing.T) {
+	t.Parallel()
+	r, _ := lacking(t, "", func(ghrunner.Release) error { return nil })
+	job := r.net.job
+	r.net.job = func(g *guest, q request) {
+		if strings.HasPrefix(q.Script, "version=") {
+			if err := ghrunner.Open(filepath.Join(r.o.Dir, "runner")).Change(func(*ghrunner.State) {}); err != nil {
+				t.Error(err)
+			}
+		}
+		job(g, q)
+	}
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := r.state(); s.Good == nil || r.o.Runners.Usable(s.Good) != nil {
+		t.Errorf("the runner in use has no disk: %+v", s.Good)
+	}
+}
+
+// With a runner that works, nothing holds jobs back.
+func TestANewerFirstRunnerDoesNotCloseTheGate(t *testing.T) {
+	t.Parallel()
+	var hang atomic.Bool
+	r, _ := lacking(t, "", func(ghrunner.Release) error { return nil })
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	fetch := r.fetch
+	r.fetch = func(ctx context.Context, n ghrunner.Release, to string) error {
+		if hang.Load() {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return fetch(ctx, n, to)
+	}
+	hang.Store(true)
+	r.names("2.310.0")
+	done := make(chan error, 1)
+	go func() { done <- r.Prepare(t.Context()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Error(err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a download holds jobs back although a runner is here")
+	}
+}
+
+// next is a folder with an image that names a runner, as an update leaves it.
+func (r rig) next(version string) string {
+	first := &image.Runner{Version: version, File: image.File{Size: 7, SHA256: strings.Repeat("c", 64)}}
+	r.o.FilesIn = func(string) (Files, error) {
+		return Files{Image: image.Image{Manifest: image.Manifest{Contract: 2, BootArgs: "quiet", ImageVersion: "2026.03.03", Runner: first}}}, nil
+	}
+	return "next"
+}
+
+// The runner of a newer image is made in VMs of that image, while jobs go on with the
+// present one. It is there at once when the image is installed.
+func TestTheRunnerOfANewerImageComesFirst(t *testing.T) {
+	t.Parallel()
+	seen := make(chan request, 9)
+	r, _ := keeping(t, ableGuest, "", func(gu *guest, q request) { seen <- q; gu.say(running); <-gu.end })
+	dir := r.next("2.300.0")
+	r.ask(t, true)
+	r.look(t)
+	for range 2 {
+		if err := r.PrepareImage(t.Context(), dir, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.until(t, "GitHub was asked", func() bool { return !r.state().Checked.IsZero() })
+	if s := r.state(); s.Good != nil || s.Ahead == nil || r.o.Runners.Usable(s.Ahead) != nil {
+		t.Fatalf("%+v", s)
+	}
+	if v := r.start(t, "m-1"); v.disk != nil {
+		t.Error("the present image got the runner of the next one")
+	}
+	files, _ := r.o.FilesIn("")
+	r.Close()
+	o := r.o
+	o.Files = func() (Files, error) { return files, nil }
+	b := New(o)
+	b.proven = true
+	b.fetch = func(context.Context, ghrunner.Release, string) error {
+		t.Error("fetched again")
+		return errors.New("no")
+	}
+	t.Cleanup(b.Close)
+	if err := b.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if s := o.Runners.Read(); s.Good == nil || s.Good.Version != "2.300.0" || s.Ahead != nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+func TestWhatPrepareImageReports(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		try  string
+		get  error
+		want error
+	}{
+		"wrong checksum": {"", ghrunner.ErrWrong, runner.ErrUnfit},
+		"does not start": {"Segmentation fault", nil, runner.ErrUnfit},
+		"offline":        {"", errors.New("503"), nil},
+	} {
+		r, _ := keeping(t, ableGuest, c.try, quick)
+		if c.get != nil {
+			r.fetch = func(context.Context, ghrunner.Release, string) error { return c.get }
+		}
+		err := r.PrepareImage(t.Context(), r.next("2.300.0"), false)
+		if err == nil || errors.Is(err, runner.ErrUnfit) != (c.want != nil) || errors.Is(err, runner.ErrNotNow) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if s := r.state(); s.Ahead != nil {
+			t.Errorf("%s: %+v", name, s)
+		}
+		if _, err := os.Stat(filepath.Dir(r.o.Runners.Making())); err == nil {
+			t.Errorf("%s: the disk is still there", name)
+		}
+	}
+	r, _ := keeping(t, ableGuest, "", func(gu *guest, _ request) { gu.say(running); <-gu.end })
+	r.ask(t, true)
+	r.start(t, "m-1")
+	if err := r.PrepareImage(t.Context(), r.next("2.300.0"), true); !errors.Is(err, runner.ErrNotNow) {
+		t.Errorf("beside a job: %v", err)
+	}
+	if err := r.PrepareImage(t.Context(), r.next("2.300.0"), false); err != nil {
+		t.Errorf("after a day without a free moment: %v", err)
+	}
+}
+
+// The service only looks: the work goes on beside it.
+func TestTheServiceDoesNotWaitForTheFirstRunner(t *testing.T) {
+	t.Parallel()
+	free := make(chan struct{})
+	r, _ := lacking(t, "", func(ghrunner.Release) error { <-free; return nil })
+	r.o.Service = true
+	for range 2 {
+		began := time.Now()
+		if err := r.Prepare(t.Context()); err == nil || !r.Preparing() || time.Since(began) > 2*time.Second {
+			t.Fatal(err, r.Preparing(), time.Since(began))
+		}
+	}
+	close(free)
+	r.until(t, "it is here", func() bool { return !r.Preparing() })
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// What a crash left of a disk goes when the service starts.
+func TestLeftoversOfMakingAreDeleted(t *testing.T) {
+	t.Parallel()
+	r, _ := keeping(t, ableGuest, "", quick)
+	making := r.o.Runners.Making()
+	_ = os.MkdirAll(filepath.Dir(making), 0o700)
+	_ = os.WriteFile(making, []byte("half"), 0o600)
+	r.ask(t, true)
+	r.until(t, "it is gone", func() bool { _, err := os.Stat(filepath.Dir(making)); return err != nil })
+}
+
+// A disk that is not there any more never becomes the one that jobs get.
+func TestALostDiskIsNotAdopted(t *testing.T) {
+	t.Parallel()
+	r, _ := lacking(t, "", func(ghrunner.Release) error { return nil })
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	job := r.net.job
+	r.net.job = func(g *guest, q request) {
+		if strings.HasPrefix(q.Script, "version=") {
+			_ = r.o.Runners.Clean()
+		}
+		job(g, q)
+	}
+	r.names("2.310.0")
+	if err := r.first(t.Context(), image.Runner{Version: "2.310.0", File: image.File{Size: 7, SHA256: strings.Repeat("b", 64)}}, false); err == nil {
+		t.Error("no error")
+	}
+	if s := r.state(); s.Good == nil || s.Good.Version != "2.300.0" || r.o.Runners.Usable(s.Good) != nil {
+		t.Errorf("the runner in use is gone: %+v", s.Good)
 	}
 }

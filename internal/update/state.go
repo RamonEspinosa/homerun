@@ -34,8 +34,6 @@ type State struct {
 	// Refused holds versions that did not work here, and why. Only a person can
 	// have them tried again.
 	Refused map[string]string `json:"refused,omitempty"`
-	// Later is before when nothing is switched to without a person: see Postpone.
-	Later time.Time `json:"later,omitzero"`
 	// Known holds what each published version was when it was first seen.
 	Known map[string]string `json:"known,omitempty"`
 	Last  string            `json:"last,omitempty"` // how the last switch went

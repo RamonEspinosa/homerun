@@ -27,6 +27,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/app"
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/disk"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
 )
@@ -357,8 +358,49 @@ func (s State) Usable() bool {
 	return image.Speaks(m.Contract) || s.Program != nil && s.Program.Ready && s.Program.takes(m)
 }
 
+// lacksRunner reports whether no job could start with an image that is not installed yet:
+// it has no runner of GitHub inside, and none is here for it.
+func (u *Updater) lacksRunner(m image.Manifest) bool {
+	return m.Runner != nil && !ghrunner.Open(ghrunner.Dir(u.Paths)).Ready(*m.Runner)
+}
+
+// WantsRunner reports whether the newer image is here and only waits for its runner.
+func (u *Updater) WantsRunner(s State) bool {
+	if s.Image == nil || !s.Image.Ready {
+		return false
+	}
+	m, _, _ := s.Image.Mine()
+	return image.Speaks(m.Contract) && u.lacksRunner(m)
+}
+
+// GetRunner lets get have the runner for the newer image, whose folder it is told. Jobs
+// go on with the present image meanwhile. If get gives up, that version of the image is
+// not tried again by itself.
+func (u *Updater) GetRunner(get func(dir string) (giveUp bool, err error)) error {
+	return u.noted(Files(u.Paths, func() error {
+		s, err := Read(u.Paths)
+		if err != nil || !u.WantsRunner(s) {
+			return err
+		}
+		giveUp, err := get(u.next("image"))
+		if err == nil {
+			return nil
+		}
+		err = fmt.Errorf("VM image %s waits for GitHub's runner, and jobs go on with the one before: %w", s.Image.Version, err)
+		if !giveUp {
+			return err
+		}
+		return errors.Join(err, change(u.Paths, func(s *State) {
+			if s.Image != nil {
+				s.Last, s.At = "VM image "+s.Image.Version+" was not installed: "+err.Error(), time.Now()
+				s.Refused[key("image", s.Image.Version)], s.Image, s.Now = err.Error(), nil, false
+			}
+		}), os.RemoveAll(u.next("image")))
+	}))
+}
+
 // Ready returns what can be switched to now, together. root allows a program
-// that needs changes by root.
+// that needs changes by root. An image has to wait until its runner is here.
 func (u *Updater) Ready(s State, root bool) (program, img bool) {
 	p := s.Program != nil && s.Program.Ready && (s.Program.Root == "" || root)
 	i := s.Image != nil && s.Image.Ready
@@ -366,6 +408,7 @@ func (u *Updater) Ready(s State, root bool) (program, img bool) {
 	var next image.Manifest
 	if i {
 		next, _, _ = s.Image.Mine()
+		i = !u.lacksRunner(next)
 	}
 	switch {
 	case p && i && s.Program.takes(next):
@@ -548,17 +591,6 @@ func (t Trial) Untried() bool { return t.Phase == trying && t.Starts == 0 }
 // again.
 func (u *Updater) Back(why string, blame bool) error {
 	return Files(u.Paths, func() error { return u.back(why, blame) })
-}
-
-// Postpone puts the versions before back for now. Nothing is wrong with the new ones, so
-// they are tried again by themselves after a while.
-func (u *Updater) Postpone(why string, wait time.Duration) error {
-	return Files(u.Paths, func() error {
-		if err := change(u.Paths, func(s *State) { s.Later, s.Problem, s.Harmless = time.Now().Add(wait), why, false }); err != nil {
-			return err
-		}
-		return u.back(why, false)
-	})
 }
 
 // back can be repeated: a power cut may end it anywhere.

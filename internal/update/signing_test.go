@@ -164,7 +164,7 @@ func TestWhatADroppedSignerLeftIsForgotten(t *testing.T) {
 	thief := fake.NewSigner()
 	owner := release.Signers
 	release.Signers = owner + thief.Line() // fake.New's cleanup puts it back
-	r.srv.Publish(release.Index{Number: 900, Program: r.program("v3", 3000), Image: r.srv.Image("2099.01.01", image.Contract, []byte("x"))})
+	r.srv.Publish(release.Index{Number: 900, Program: r.program("v3", 3000), Image: r.srv.Image("2099.01.01", image.OldestContract, []byte("x"))})
 	raw, _ := r.srv.Files()
 	r.srv.Replace(raw, thief.Sign(raw, release.Namespace))
 	if s := r.get(); s.Program == nil || !s.Program.Ready || !s.Image.Ready {

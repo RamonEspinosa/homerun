@@ -40,6 +40,9 @@ func TestFirstRunnerInVMs(t *testing.T) {
 				f.Image = img
 				f.Firecracker, err = image.Tool(tools, "firecracker")
 				return f, err
+			}, FilesIn: func(string) (Files, error) {
+				f, err := image.Tool(tools, "firecracker")
+				return Files{Image: img, Firecracker: f}, err
 			}})
 		t.Cleanup(b.Close)
 		return b
@@ -57,8 +60,21 @@ func TestFirstRunnerInVMs(t *testing.T) {
 	}
 	b.Close()
 
+	// The same image as an update: the one that is installed is broken, so the network
+	// block has not been checked. Nothing is downloaded a second time after it.
 	img.Runner = &right
 	b = open()
+	b.o.Files = func() (Files, error) { return Files{}, errors.New("damaged") }
+	if err := b.PrepareImage(t.Context(), "", false); err != nil {
+		t.Fatal(err)
+	}
+	if s := b.o.Runners.Read(); s.Ahead == nil || s.Good != nil || b.proven {
+		t.Fatalf("%+v, jobs may run: %v", s, b.proven)
+	}
+	b.Close()
+
+	b = open()
+	b.fetch = func(context.Context, ghrunner.Release, string) error { return errors.New("it is here already") }
 	if err := runner.Gate(t.Context(), b); err != nil {
 		t.Fatal(err)
 	}

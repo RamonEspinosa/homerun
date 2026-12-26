@@ -27,9 +27,9 @@ import (
 // New returns the backend for this system.
 func New(o Options) runner.Backend {
 	if len(o.TestRepos) > 0 {
-		return build(o.Paths, "test-vms", "", testNetwork(o.Paths, o.TestRepos), o.Log, caches(o, "test-vms"))
+		return build(o.Paths, "test-vms", "", testNetwork(o.Paths, o.TestRepos), o.Log, caches(o, "test-vms"), o.Service)
 	}
-	return real{build(o.Paths, "job-vms", block.State, production(), o.Log, caches(o, "job-vms")), o}
+	return real{build(o.Paths, "job-vms", block.State, production(), o.Log, caches(o, "job-vms"), o.Service), o}
 }
 
 // real is the production backend. VMs of an earlier test must not go on beside
@@ -164,17 +164,20 @@ func hasCaches(p config.Paths, repo string) bool {
 // build keeps the two networks' VMs in folders of their own, so that neither
 // ever picks up a VM of the other. on is a folder on the disk that the VMs write
 // to, if that may be another one than for the rest.
-func build(p config.Paths, dir, on string, n network.Network, log *slog.Logger, c *cache.Store) *firecracker.Backend {
+func build(p config.Paths, dir, on string, n network.Network, log *slog.Logger, c *cache.Store, service bool) *firecracker.Backend {
+	files := func(dir string) (f firecracker.Files, err error) {
+		if f.Image, err = image.Open(dir); err != nil {
+			return f, err
+		}
+		f.Firecracker, err = image.Tool(filesDir("TOOLS_DIR", p, "tools"), "firecracker")
+		return f, err
+	}
 	return firecracker.New(firecracker.Options{
 		Net: n, Dir: filepath.Join(p.StateDir, dir), Disk: on, Log: log, KeepDiskMB: disk.KeepMB, Cache: c,
 		Runners: ghrunner.Open(ghrunner.Dir(p)),
-		Files: func() (f firecracker.Files, err error) {
-			if f.Image, err = image.Open(imageDir(p)); err != nil {
-				return f, err
-			}
-			f.Firecracker, err = image.Tool(filesDir("TOOLS_DIR", p, "tools"), "firecracker")
-			return f, err
-		},
+		Files:   func() (firecracker.Files, error) { return files(imageDir(p)) },
+		FilesIn: files,
+		Service: service,
 	})
 }
 
@@ -207,8 +210,8 @@ func room(p config.Paths) error {
 func all(p config.Paths) []*firecracker.Backend {
 	log := slog.New(slog.DiscardHandler)
 	return []*firecracker.Backend{
-		build(p, "job-vms", block.State, production(), log, nil),
-		build(p, "test-vms", "", testNetwork(p, nil), log, nil),
+		build(p, "job-vms", block.State, production(), log, nil, false),
+		build(p, "test-vms", "", testNetwork(p, nil), log, nil, false),
 	}
 }
 

@@ -45,6 +45,10 @@ func TestOnlyACheckedArchiveOfGitHubIsTaken(t *testing.T) {
 			http.NotFound(w, q)
 		case "/tags/v2.500.0":
 			http.Error(w, "", http.StatusBadGateway)
+		case "/dl/v2.350.0/actions-runner-linux-" + arch() + "-2.350.0.tar.gz":
+			fmt.Fprint(w, "the")
+			w.(http.Flusher).Flush()
+			<-q.Context().Done()
 		case "/plain":
 			http.Redirect(w, q, "http://example.invalid/", http.StatusFound)
 		default:
@@ -118,6 +122,17 @@ func TestOnlyACheckedArchiveOfGitHubIsTaken(t *testing.T) {
 	if err := first.Fetch(t.Context(), to); err != nil {
 		t.Error(err)
 	}
+	// It is there, from a try that failed later, so nothing is downloaded. A damaged one is.
+	first.URL = srv.URL + "/tags/v2.341.0"
+	if err := first.Fetch(t.Context(), to); err != nil {
+		t.Errorf("downloaded again: %v", err)
+	}
+	raw, _ := os.ReadFile(to)
+	raw[0]++
+	_ = os.WriteFile(to, raw, 0o644)
+	if err := first.Fetch(t.Context(), to); !errors.Is(err, ErrGone) {
+		t.Errorf("a damaged one was taken: %v", err)
+	}
 	pin.SHA256 = strings.Repeat("0", 64)
 	other, _ := First(pin)
 	if err := other.Fetch(t.Context(), to); !errors.Is(err, ErrWrong) {
@@ -125,6 +140,21 @@ func TestOnlyACheckedArchiveOfGitHubIsTaken(t *testing.T) {
 	}
 	if _, err := os.Stat(to); err == nil {
 		t.Error("it was left there")
+	}
+	// One that stalls ends long before the time for all of it.
+	stall = 100 * time.Millisecond
+	defer func() { stall = time.Minute }()
+	pin.Version = "2.350.0"
+	slow, _ := First(pin)
+	ended := make(chan error, 1)
+	go func() { ended <- slow.Fetch(t.Context(), to) }()
+	select {
+	case err := <-ended:
+		if err == nil || !strings.Contains(err.Error(), "stalled") {
+			t.Errorf("a download that stalls: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a download that stalls goes on")
 	}
 	other.URL = srv.URL + "/tags/v2.341.0"
 	if err := other.Fetch(t.Context(), to); !errors.Is(err, ErrGone) {

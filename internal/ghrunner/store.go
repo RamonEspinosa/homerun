@@ -29,6 +29,10 @@ type State struct {
 	// to show that. Good stays until then.
 	Good *Runner `json:"good,omitempty"`
 	Next *Runner `json:"next,omitempty"`
+	// Ahead is for an image that is not installed yet: AheadFor is the checksum of the
+	// runner that it names. It was tried in a VM of that image.
+	Ahead    *Runner `json:"ahead,omitempty"`
+	AheadFor string  `json:"ahead_for,omitempty"`
 	// Bad holds versions that did not work here, and until when they are left alone.
 	Bad map[string]time.Time `json:"bad,omitempty"`
 	// Refused is a version that GitHub turned away as too old.
@@ -49,7 +53,7 @@ type State struct {
 	Unable string `json:"unable,omitempty"`
 }
 
-// Store keeps the disks of at most two runners. Whoever makes one holds Lock: that is
+// Store keeps the disks of the runners that its state names. Whoever makes one holds Lock: that is
 // the service, and `setup` or `test` if an image without a runner needs its first one.
 type Store struct {
 	dir string
@@ -81,7 +85,7 @@ func (s *Store) read() State {
 	if raw, err := os.ReadFile(s.file()); err == nil && json.Unmarshal(raw, &st) != nil {
 		st = State{}
 	}
-	for _, r := range []**Runner{&st.Good, &st.Next} {
+	for _, r := range []**Runner{&st.Good, &st.Next, &st.Ahead} {
 		if *r != nil && !versionRE.MatchString((*r).Version) { // it names a folder
 			*r = nil
 		}
@@ -92,6 +96,41 @@ func (s *Store) read() State {
 // Change edits the state, and then deletes the disks that it does not name any more.
 // VMs that use one of those keep it.
 func (s *Store) Change(f func(*State)) error {
+	_, err := s.change(nil, f)
+	return err
+}
+
+// Making is where a new disk is made and tried. Nothing in the state names it, so no
+// change deletes it. Only who holds Lock may use it.
+func (s *Store) Making() string { return filepath.Join(s.dir, makingDir, "runner.img") }
+
+// Clean deletes what is left of a disk that was being made, such as after a crash.
+func (s *Store) Clean() error { return os.RemoveAll(filepath.Join(s.dir, makingDir)) }
+
+// Adopt gives the disk in Making its place, together with the change that names it. It
+// returns false if nothing was changed, because the disk is not there or not right.
+func (s *Store) Adopt(r Runner, f func(*State)) (ok bool, err error) {
+	return s.change(func(st *State) error {
+		if err := image.Check(s.Making(), r.Disk); err != nil {
+			return err
+		}
+		to := filepath.Dir(s.Path(r.Version))
+		if err := os.RemoveAll(to); err != nil {
+			return err
+		}
+		if err := os.Rename(filepath.Dir(s.Making()), to); err != nil {
+			return err
+		}
+		for _, have := range []*Runner{st.Good, st.Next, st.Ahead} {
+			if have != nil && have.Version == r.Version { // it has this disk now
+				have.Disk = r.Disk
+			}
+		}
+		return nil
+	}, f)
+}
+
+func (s *Store) change(before func(*State) error, f func(*State)) (ok bool, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	// Held for a moment only. Without it, as with a full disk, the change still counts here.
@@ -99,6 +138,11 @@ func (s *Store) Change(f func(*State)) error {
 		defer unlock()
 	}
 	st := s.read()
+	if before != nil {
+		if err := before(&st); err != nil {
+			return false, err
+		}
+	}
 	f(&st)
 	for v, until := range st.Bad {
 		if time.Now().After(until) {
@@ -107,17 +151,32 @@ func (s *Store) Change(f func(*State)) error {
 	}
 	if err := config.WriteJSON(s.file(), st); err != nil {
 		s.unsaved = &st
-		return err
+		return true, err
 	}
 	s.unsaved = nil
 	entries, err := os.ReadDir(s.dir)
 	for _, e := range entries {
-		named := st.Good != nil && st.Good.Version == e.Name() || st.Next != nil && st.Next.Version == e.Name()
+		named := false
+		for _, r := range []*Runner{st.Good, st.Next, st.Ahead} {
+			named = named || r != nil && r.Version == e.Name()
+		}
 		if e.IsDir() && !named && versionRE.MatchString(e.Name()) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(s.dir, e.Name())))
 		}
 	}
-	return err
+	return true, err
+}
+
+// Ready reports whether an image that names this runner can take jobs at once: any
+// runner that works will do, or the one that was got for it.
+func (s *Store) Ready(first image.Runner) bool {
+	st := s.Read()
+	return st.Good != nil && s.Usable(st.Good) == nil || s.Fits(st, first)
+}
+
+// Fits reports whether Ahead is here for that runner.
+func (s *Store) Fits(st State, first image.Runner) bool {
+	return st.Ahead != nil && st.AheadFor == first.SHA256 && s.Usable(st.Ahead) == nil
 }
 
 func (st State) clone() State {
@@ -160,7 +219,7 @@ func Uninstall(dir string) error {
 		return nil
 	}
 	for _, e := range entries {
-		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || e.Name() == changeFile || versionRE.MatchString(e.Name()) {
+		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || e.Name() == makingDir || e.Name() == changeFile || versionRE.MatchString(e.Name()) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
@@ -172,6 +231,8 @@ func Uninstall(dir string) error {
 const ArchiveFile = "download.tar.gz"
 
 const lockFile, changeFile = ".lock", ".change.lock"
+
+const makingDir = ".making"
 
 // Lock waits until nobody else makes a runner for this store.
 func (s *Store) Lock(ctx context.Context) (unlock func(), err error) { return s.lock(ctx, lockFile) }

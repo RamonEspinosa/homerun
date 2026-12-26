@@ -724,7 +724,7 @@ func serviceCmd(p config.Paths) *cobra.Command {
 			}
 			// Opening the backend also opens the caches, which have one owner.
 			open := func() runner.Backend {
-				return backend.New(backend.Options{Paths: p, Log: log, TestRepos: testRepos, GitHub: func() (*githubapi.Client, error) {
+				return backend.New(backend.Options{Paths: p, Log: log, TestRepos: testRepos, Service: true, GitHub: func() (*githubapi.Client, error) {
 					c, err := credential.Load(p)
 					return githubapi.New(c), err
 				}})

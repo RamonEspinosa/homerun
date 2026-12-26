@@ -49,6 +49,7 @@ type preparer struct {
 }
 
 func (p *preparer) Prepare(context.Context) error { p.asked++; return p.err }
+func (p *preparer) Preparing() bool               { return false }
 
 func TestGateStaysClosedUntilTheBackendIsPrepared(t *testing.T) {
 	b := &preparer{Backend: fake.New(), err: errors.New("offline")}

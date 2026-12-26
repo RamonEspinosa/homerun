@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/RamonEspinosa/homerun/internal/image"
@@ -75,6 +76,7 @@ var (
 		return nil
 	}}
 
+	stall     = time.Minute // see pace
 	sumRE     = regexp.MustCompile(`^[0-9a-f]{64}$`)
 	versionRE = regexp.MustCompile(`^(\d{1,4})\.(\d{1,6})\.(\d{1,6})$`)
 )
@@ -193,17 +195,63 @@ func Withdrawn(ctx context.Context, version string) (bool, error) {
 	return false, fmt.Errorf("asking GitHub about its runner %s: %s", version, a.Status)
 }
 
-// Fetch downloads the archive to a file and checks it. The file is filled up to whole
-// sectors, because it becomes a VM's disk.
+// pace is what a download must bring within a minute. One that is slower would hold up
+// everything that waits for it.
+const pace = 256 << 10
+
+// steady ends a request that does not keep the pace.
+type steady struct {
+	io.Reader
+	watch *time.Timer
+	got   int
+}
+
+func (s *steady) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if s.got += n; s.got >= pace {
+		s.got = 0
+		s.watch.Reset(stall)
+	}
+	return n, err
+}
+
+// size is that of the file, filled up to whole sectors, because it becomes a VM's disk.
+func (r Release) size() int64 { return (r.Size + 511) / 512 * 512 }
+
+// here reports whether a file is the archive, from a try that failed later.
+func (r Release) here(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if info, err := f.Stat(); err != nil || !info.Mode().IsRegular() || info.Size() != r.size() {
+		return false
+	}
+	h := sha256.New()
+	_, err = io.CopyN(h, f, r.Size)
+	return err == nil && hex.EncodeToString(h.Sum(nil)) == r.SHA256
+}
+
+// Fetch downloads the archive to a file and checks it, unless it is there already.
 func (r Release) Fetch(ctx context.Context, path string) (err error) {
+	if r.here(path) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, time.Hour)
+	defer cancel()
+	var stalled atomic.Bool
+	watch := time.AfterFunc(stall, func() { stalled.Store(true); cancel() })
 	defer func() {
+		watch.Stop()
 		if err != nil {
 			_ = os.Remove(path)
+			if stalled.Load() {
+				err = errors.New("the download stalled")
+			}
 			err = fmt.Errorf("downloading GitHub's runner %s: %w", r.Version, err)
 		}
 	}()
-	ctx, cancel := context.WithTimeout(ctx, time.Hour)
-	defer cancel()
 	q, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
 	if err != nil {
 		return err
@@ -228,7 +276,7 @@ func (r Release) Fetch(ctx context.Context, path string) (err error) {
 		return errors.Join(err, f.Close())
 	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(a.Body, r.Size+1))
+	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(&steady{Reader: a.Body, watch: watch}, r.Size+1))
 	if err == nil && n != r.Size {
 		err = fmt.Errorf("%w: it has not the %d bytes that it should have", ErrWrong, r.Size)
 	}
@@ -236,7 +284,7 @@ func (r Release) Fetch(ctx context.Context, path string) (err error) {
 		err = fmt.Errorf("%w: its checksum is wrong", ErrWrong)
 	}
 	if err == nil {
-		err = f.Truncate((r.Size + 511) / 512 * 512)
+		err = f.Truncate(r.size())
 	}
 	return errors.Join(err, f.Close())
 }

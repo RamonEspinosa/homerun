@@ -209,7 +209,7 @@ func (u *ui) update(ctx context.Context, p config.Paths, yes bool) error {
 	if root {
 		return u.updateRoot(p, x, st, set, jobs, yes)
 	}
-	if program, img := x.Ready(st, false); !program && !img && !(st.Image != nil && !st.Image.Ready && st.Usable()) {
+	if program, img := x.Ready(st, false); !program && !img && !x.WantsRunner(st) && !(st.Image != nil && !st.Image.Ready && st.Usable()) {
 		return fmt.Errorf("the published versions do not fit together on this machine, so nothing was installed. What runs now is %s", versions(p))
 	}
 	if running {
@@ -218,6 +218,10 @@ func (u *ui) update(ctx context.Context, p config.Paths, yes bool) error {
 		}
 		u.say("The service switches as soon as no job runs, and then checks the new version.")
 		return u.follow(ctx, p)
+	}
+	if program, img := x.Ready(st, false); !program && !img && x.WantsRunner(st) {
+		u.warn("VM image", "%s is here, but GitHub's runner for it is not. The service gets that, and is not running: `%s setup` repairs it", st.Image.Version, app.Name)
+		return errSilent
 	}
 	if left, err := service.Stopped(p, func() error { return x.Switch(ctx, true, false) }); err != nil {
 		return err
@@ -293,6 +297,7 @@ func short(commit string) string { return commit[:min(12, len(commit))] }
 
 // follow shows what the service does with the update.
 func (u *ui) follow(ctx context.Context, p config.Paths) error {
+	x := &update.Updater{Paths: p}
 	began, told := time.Now(), ""
 	tell := func(s string) {
 		if s != told {
@@ -325,6 +330,8 @@ func (u *ui) follow(ctx context.Context, p config.Paths) error {
 		case st.Problem != "":
 			u.fail("Update", "%s", st.Problem)
 			return errSilent
+		case x.WantsRunner(st):
+			tell("Waiting for GitHub's runner, which the new VM image needs. Jobs go on meanwhile")
 		case running && len(status.Runners) == 0 && status.Saving:
 			tell("Waiting until the cache of the last job is saved")
 		case running && len(status.Runners) > 0:
@@ -590,6 +597,8 @@ func (u *ui) printUpdates(p config.Paths, set config.Settings) {
 		m, _, _ := n.Mine()
 		if st.Waits(m) {
 			soon = "waits, because it needs a newer version of " + app.Name
+		} else if x := (&update.Updater{Paths: p}); x.WantsRunner(st) {
+			soon = "waits for GitHub's runner, which the service gets for it. Jobs go on with the present one"
 		}
 		u.ok("Updates", "VM image %s %s", n.Version, soon)
 	}
@@ -598,7 +607,7 @@ func (u *ui) printUpdates(p config.Paths, set config.Settings) {
 	} else if st.Problem != "" {
 		u.warn("Updates", "%s", st.Problem)
 	}
-	if strings.Contains(st.Last, "taken back") {
+	if strings.Contains(st.Last, "taken back") || strings.Contains(st.Last, "was not installed") {
 		u.warn("Updates", "%s, %s. It is not tried again by itself; `%s update` does", st.At.Local().Format("2 January 15:04"), st.Last, app.Name)
 	}
 	u.printRunner(p, set)
@@ -655,6 +664,17 @@ func (u *ui) getImage(ctx context.Context, p config.Paths, named string) (bool, 
 	st, err := x.Look(ctx, noImage != nil)
 	if err == nil && st.Image != nil && st.Usable() {
 		if err = u.download(ctx, x, st.Image.Version); err == nil {
+			if st, err = update.Read(p); err != nil {
+				return false, err
+			}
+			if noImage == nil && x.WantsRunner(st) {
+				// What works stays until the service has all that the new one needs.
+				if err := x.Request(); err != nil {
+					return false, err
+				}
+				u.ok("VM image", "version %s is installed. %s is here, and replaces it once the service has GitHub's runner for it", have.ImageVersion, st.Image.Version)
+				return true, nil
+			}
 			var img image.Image
 			if img, err = x.TakeImage(); err == nil {
 				u.ok("VM image", "version %s downloaded and checked", img.ImageVersion)

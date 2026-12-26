@@ -45,14 +45,17 @@ An image that you build has a runner inside, and jobs start with that one. **The
 
 | What can go wrong | What happens |
 |---|---|
-| No internet, or GitHub refuses the download for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then |
-| The file has another checksum, or its programs do not start | The same, but it tries again every hour |
+| No internet, a download that stalls for a minute, or GitHub refuses it for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then |
+| The file has another checksum, its programs do not start, or something else fails after the download | The same, but it tries again every hour. A good file is kept until then, and not downloaded again |
 | Not enough memory or disk for the VM | The same, every 5 minutes. Nothing is downloaded |
-| All of this after a machine switched to a new image by itself | After 15 minutes it goes back to the image before, and tries again after 6 hours. A wrong checksum counts against the new image: only `homerun update` tries that again |
 | GitHub does not have that version any more | The newest one is used, with the checksum that GitHub names and once it is 3 days old, as for every newer runner |
 | The disk with the only runner is damaged, or GitHub withdraws a newer one | Jobs wait until the one that the image names is here again, usually some minutes |
 
-A new image that names a newer runner than the one in use brings that one, too. If it cannot be had, the one before stays. A first runner that GitHub withdraws stays until a newer one is ready.
+While the service gets the first runner, it goes on with the rest: `homerun status` says what jobs wait for, and settings are read.
+
+**When a machine updates its image by itself,** it gets the runner for the new image first, in VMs of that image, when no job runs or after a day beside one. Jobs go on with the present image, and nothing is switched before that runner is here. If it cannot be had, the machine tries again every hour, and does not download the image again. If the file has a wrong checksum or its programs do not start, that version of the image is given up; `homerun update` tries it again. `homerun status` shows all of that.
+
+A new image that names a newer runner than the one in use brings that one, too, without holding jobs back. If it cannot be had, the one before stays. A first runner that GitHub withdraws stays until a newer one is ready.
 
 It is not an update, so `runner_updates off` does not stop it. The download needs no sign-in, and does not count toward GitHub's limit for its API.
 

@@ -69,10 +69,10 @@ func TestSetupDownloadsTheImage(t *testing.T) {
 	m.want(out, "image/build.sh")
 
 	srv.Set(func(s *fake.Server) { s.NoFiles = false })
-	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	out, ok = m.getImage()
 	m.want(out, "version 2027.01.01 downloaded and checked")
-	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.Runner == nil || img.Runner.Version != "2.300.0" {
+	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.RunnerVersion != "2.1" {
 		t.Error(img, err)
 	}
 	n := len(srv.Requests)
@@ -125,7 +125,7 @@ func TestFirstSetupInstallsThePublishedImage(t *testing.T) {
 		t.Error("something was installed")
 	}
 
-	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	out, _ = m.run("", setup...)
 	m.want(out, "version 2027.01.01 downloaded and checked")
 	if strings.Contains(out, "image/build.sh") {
@@ -172,7 +172,7 @@ func TestSetupRefusesAWrongImage(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			m, srv := published(t)
-			srv.Publish(release.Index{Image: srv.Image(version, image.Contract, []byte("disk"))})
+			srv.Publish(release.Index{Image: srv.Image(version, image.OldestContract, []byte("disk"))})
 			c.spoil(srv)
 			out, ok := m.getImage()
 			if ok {
@@ -232,9 +232,29 @@ func TestAMissingRunnerIsNamed(t *testing.T) {
 	}
 }
 
+// Setup puts an image without a runner in the place of one that works only once its
+// runner is here. Until then, the service goes on with what is installed.
+func TestSetupKeepsAnImageThatWorks(t *testing.T) {
+	m, srv := published(t)
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.OldestContract, []byte("one"))})
+	m.getImage()
+	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	out, ok := m.getImage()
+	m.want(out, "2027.02.01 is here, and replaces it once")
+	if img, err := image.Open(image.Dir(m.paths)); !ok || err != nil || img.ImageVersion != "2027.01.01" {
+		t.Error(ok, img, err)
+	}
+	if s, _ := update.Read(m.paths); s.Image == nil || !s.Image.Ready || !s.Now {
+		t.Errorf("the service does not take over: %+v", s)
+	}
+	m.serve(0)
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 waits for GitHub's runner")
+}
+
 func TestOwnBuildIsUsedUnlessItIsOlder(t *testing.T) {
 	m, srv := published(t)
-	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.Contract, []byte("disk"))})
+	srv.Publish(release.Index{Image: srv.Image("2027.02.01", image.OldestContract, []byte("disk"))})
 	m.buildImage("2027.01.01")
 	out, _ := m.getImage()
 	m.want(out, "version 2027.01.01 installed from")
@@ -645,7 +665,7 @@ func TestUnsignedReleasesAreNotUsed(t *testing.T) {
 	m, srv := published(t)
 	release.Open = "" // published puts it back
 	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), map[string][]byte{app.Name: []byte("v2"), app.Name + "-root": []byte("v2")}),
-		Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+		Image: srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	out, _ := m.run("", "status")
 	m.want(out, "off, whatever the setting says: releases are not signed yet")
 	if strings.Contains(out, "automatic") {

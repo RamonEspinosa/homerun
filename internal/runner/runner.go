@@ -133,9 +133,27 @@ type PoolChecker interface {
 // network block is proven, and without which no job may start.
 type Preparer interface {
 	// Prepare gets it, which can take minutes, or says why that failed. It returns at
-	// once if nothing is missing.
+	// once if nothing is missing. A backend of the service never waits: Prepare then only
+	// says that something is missing, and Preparing whether it is still at it.
 	Prepare(ctx context.Context) error
+	Preparing() bool
 }
+
+// ImagePreparer is a Backend that can get what an image lacks before that replaces the
+// present one, so that no job has to wait for it.
+type ImagePreparer interface {
+	// PrepareImage does it for the image in a folder, which can take minutes. While
+	// patient, jobs come first. The error is ErrNotNow or ErrUnfit, or neither if it is
+	// worth another try later.
+	PrepareImage(ctx context.Context, dir string, patient bool) error
+}
+
+// ErrNotNow means that nothing was tried, or that a job came. ErrUnfit means that the
+// same would fail again, whenever it is tried.
+var (
+	ErrNotNow = errors.New("this has to wait")
+	ErrUnfit  = errors.New("GitHub's runner for it cannot be used")
+)
 
 // StorageChecker is a Backend whose environments may be on a drive that can go
 // missing.
