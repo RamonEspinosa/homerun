@@ -46,7 +46,7 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, name := range []string{"UBUNTU_SNAPSHOT", "KERNEL_VERSION", "KERNEL_SHA256", "RUNNER_VERSION", "DOCKER_CE_VERSION",
-		"CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "NODE_VERSION", "GH_VERSION", "YQ_VERSION", "QEMU_TAG", "QEMU_VERSION"} {
+		"CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "NODE_VERSION", "GH_VERSION", "YQ_VERSION", "QEMU_VERSION", "TINI_VERSION"} {
 		m := regexp.MustCompile(`(?m)^` + name + `=(\S+)$`).FindSubmatch(versions)
 		if m == nil {
 			t.Errorf("versions.env has no %s", name)
@@ -62,10 +62,46 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 			t.Errorf("image/SOURCES.md does not name %s %s", name, version)
 		}
 	}
-	for _, d := range []string{"yq", "qemu", "actions-runner"} {
+	for _, d := range []string{"yq", "actions-runner"} {
 		if i, err := os.Stat("../image/rootfs/usr/share/doc/" + d + "/copyright"); err != nil || i.Size() < 500 {
 			t.Errorf("the image would lack the licence of %s: %v", d, err)
 		}
+	}
+}
+
+// The list of what is in Docker's programs, gh, yq and the runner is made by a script
+// that needs the internet, so this only finds that it was forgotten.
+func TestNoticesAreForTheVersionsOfTheImage(t *testing.T) {
+	notices, err := os.ReadFile("../image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	versions, _ := os.ReadFile("../image/versions.env")
+	for _, name := range []string{"RUNNER_VERSION", "DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION"} {
+		line := regexp.MustCompile(`(?m)^` + name + `=\S+\n`).Find(versions)
+		if line == nil || !strings.Contains(string(notices), "\n"+string(line)) {
+			t.Errorf("run: mise exec -- python3 -I image/notices.py, because of %s", line)
+		}
+	}
+	for _, part := range []string{"moby/moby", "opencontainers/runc", "Microsoft.NETCore.App.Runtime.linux-x64/", "undici", "Go, https://go.dev"} {
+		if !strings.Contains(string(notices), part) {
+			t.Errorf("THIRD-PARTY.txt lacks %s", part)
+		}
+	}
+	docs, _ := os.ReadFile("../image/rootfs/usr/share/doc/ci-runners/copyright")
+	if !strings.Contains(string(docs), "homerun job image") || !strings.Contains(strings.Join(strings.Fields(string(docs)), " "), "not made or endorsed by Canonical or Docker") {
+		t.Error("the image does not say whose it is")
+	}
+}
+
+func TestScriptForTheSources(t *testing.T) {
+	for _, tool := range []string{"python3", "gpg", "gpgv"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+	if out, err := exec.Command("python3", "-I", "../image/test/sources_test.py").CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 
@@ -73,10 +109,10 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 // Machines go by the number of a list, so the old list has to come along.
 func TestACleanRepoGoesOnWithTheNumbers(t *testing.T) {
 	r, folder := signing(t)
-	r.build("arm64")
+	r.build("x86_64")
 	r.must("git", "push", "-q", "origin", "--delete", "list-1")
 	r.must("git", "branch", "-q", "-D", "list-1")
-	r.list("list-1", "--program", "v1.0.1", "--image", "arm64")
+	r.list("list-1", "--program", "v1.0.1", "--image", "x86_64")
 	out, err := r.sign(folder, "1", "list-1")
 	if err != nil {
 		t.Fatal(out)
