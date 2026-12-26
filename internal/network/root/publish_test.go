@@ -87,7 +87,7 @@ func TestSharedFilesMustBeReadOnlyForTheVM(t *testing.T) {
 	if err := checkShared(folder, uid, gid); err != nil {
 		t.Error("they are optional here:", err)
 	}
-	for _, name := range []string{"vmlinux", "rootfs.img", "cache-base.img"} {
+	for _, name := range []string{"vmlinux", "rootfs.img", "runner.img", "cache-base.img"} {
 		path := filepath.Join(dir, name)
 		if err := os.WriteFile(path, nil, 0o600); err != nil {
 			t.Fatal(err)

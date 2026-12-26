@@ -295,7 +295,7 @@ func linkCommands(s block.Slot, r block.Rules) []command {
 // would be the original's as well. The service may put another cache-base.img in
 // place later, which only its mode and Firecracker's read-only drive protect.
 func checkShared(folder *os.Root, owner, vmUser int) error {
-	for _, name := range []string{"vmlinux", "rootfs.img", "cache-base.img"} {
+	for _, name := range []string{"vmlinux", "rootfs.img", "runner.img", "cache-base.img"} {
 		info, err := folder.Lstat(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue // Firecracker says so if it needs it
