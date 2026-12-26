@@ -196,13 +196,18 @@ gh run cancel RUN_ID -R owner/repo
 
 If a run does not end, add `--force` to the last line.
 
-**3. Start them again**, as new runs:
+**3. Start them again.** A re-run picks up the changed variable. This was tried from the machine to GitHub's runners. The run must have ended first:
+
+```sh
+gh run rerun RUN_ID -R owner/repo            # all jobs
+gh run rerun RUN_ID --failed -R owner/repo   # only those that were cancelled or failed
+```
+
+*Re-run* on GitHub's page does the same. For a new run instead:
 
 - **After a push:** push again. `git commit --allow-empty -m "Run CI again"` makes a commit without changes, which does not start workflows that are limited to some `paths`.
 - **For a pull request:** push to its branch, or close and reopen it. Reopening starts workflows that do not limit the `types` of `pull_request`.
 - **With `workflow_dispatch` in the workflow:** `gh workflow run ci.yml -R owner/repo --ref BRANCH`.
-
-Whether *Re-run* picks up the changed variable is not tested, and GitHub's documentation does not say.
 
 ### Get an alert when the machine is off
 
