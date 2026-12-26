@@ -36,42 +36,75 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 
 ## Quick start
 
-For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
+For Ubuntu or Debian. What you do depends on the processor. `uname -m` shows which one you have:
 
-1. Install tools:
+| `uname -m` says | Your machine | Steps | Time |
+|---|---|---|---|
+| `x86_64` | Intel or AMD: most PCs and laptops | 1, 2, 4 | about 10 minutes |
+| `aarch64` | ARM, such as a Raspberry Pi | 1, 2, 3, 4 | up to 1.5 hours, mostly waiting |
 
-   ```sh
-   sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
-   ```
+The difference is the *VM image*: the system that every job starts from. For Intel and AMD there is one to download. For ARM there is none yet, so your machine builds it, once.
 
-2. Install `homerun`:
+### 1. Install tools
 
-   ```sh
-   git clone https://github.com/RamonEspinosa/homerun && cd homerun
-   ./install
-   ```
+**Why:** `homerun` needs them to build itself and to keep jobs out of your network. **Skip it:** never; what you have already stays.
 
-   It ends with the step that comes next for your machine.
+```sh
+sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
+```
 
-3. **Only on ARM**, such as a Raspberry Pi: build the VM image, once. It takes up to an hour. On Intel and AMD, skip this; step 4 downloads the image, about 500 MB.
+### 2. Install `homerun`
 
-   Run this, then log out and in again:
+**Why:** this builds the program from its source and puts it in `~/.local/bin`. It downloads Go for that if needed, about 800 MB on disk, and may add a line to your shell's profile so that new terminals find `homerun`. It needs no `sudo`. **Skip it:** never.
+
+```sh
+cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun
+./install
+```
+
+It ends with the step that comes next on your machine.
+
+### 3. Build the VM image, only on ARM
+
+**Why:** there is no image to download for ARM. **Skip it** on Intel and AMD, or if `./install` said that an image is here already.
+
+1. Let your user start virtual machines, which the build does:
 
    ```sh
    sudo usermod -aG kvm "$USER"
    ```
 
-   On Ubuntu, also run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)). Then, in the folder `homerun`, and over SSH inside `tmux`, so that a lost connection does not stop it:
+2. Restart the machine, because this counts only after a new login. Then check it. You should see `OK`:
 
    ```sh
-   image/build.sh && image/test/run.sh
+   id -nG | grep -qw kvm && echo OK
    ```
 
-4. Set up. It should say `PASS`:
+3. Only on Ubuntu, not on Raspberry Pi OS or Debian: allow the build to make its sandbox, until the next restart ([what this turns off](#safety)).
 
    ```sh
-   ~/.local/bin/homerun setup
+   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
    ```
+
+4. Build and test the image. This takes up to an hour and needs 7 GB of free disk. Over SSH, start `tmux` first, so that a lost connection does not stop it.
+
+   ```sh
+   cd ~/homerun && image/build.sh && image/test/run.sh
+   ```
+
+   You should see `THE IMAGE PASSED`. You do not have to repeat this for updates; a new image [about once a year](docs/guide.md#the-vm-image) is a good idea.
+
+### 4. Set up
+
+**Why:** this connects the machine to GitHub, blocks jobs from your network, tests that in a VM, and starts `homerun` with the machine. On Intel and AMD it first downloads the VM image, about 500 MB. **Skip it:** never.
+
+```sh
+~/.local/bin/homerun setup
+```
+
+It asks for a GitHub token, with a link that creates the right one, for the repos to serve, and for your `sudo` password. It should end with `PASS`. If not, it says why; fix that and run it again, and it continues where it stopped.
+
+More about each step is [in the guide](docs/guide.md#set-up).
 
 ## Use it
 
