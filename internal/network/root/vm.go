@@ -38,10 +38,12 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 	if !s.Valid() || !block.ValidID(id) {
 		return errors.New("no such slot")
 	}
-	if err := NetUp(); err != nil {
+	r, release, err := netUpFor()
+	if err != nil {
 		return fmt.Errorf("loading the network block: %w", err)
 	}
-	if err := link(s, block.Rules{Open: exists(drill)}); err != nil {
+	defer release()
+	if err := link(s, r); err != nil {
 		return fmt.Errorf("preparing the VM's network: %w", err)
 	}
 
@@ -129,6 +131,22 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 		}
 	}
 	notify("READY=1")
+	end := func(why error) error {
+		fmt.Fprintln(os.Stderr, kill(fmt.Errorf("ended the VM: %w", why)))
+		explain(folder, owner, "the VM was ended because "+why.Error())
+		return nil
+	}
+	// The rules are looked at beside this loop: that can take long, and must not hold
+	// up the look at the disk.
+	var rules watch
+	looked, looking := make(chan error, 1), false
+	defer func() {
+		if looking {
+			<-looked
+		}
+	}()
+	every := time.NewTicker(lookEvery)
+	defer every.Stop()
 	for {
 		select {
 		case <-ended: // how it ended is the caller's business, unless we know more
@@ -137,11 +155,17 @@ func VM(s block.Slot, id string, consoleBytes int64) (err error) {
 				explain(folder, owner, outOfMemory(string(events)))
 			}
 			return nil
-		case <-time.After(diskEvery):
+		case err := <-looked:
+			if looking = false; err != nil {
+				return end(err)
+			}
+		case <-every.C:
 			if err := diskLeft(slot); err != nil {
-				fmt.Fprintln(os.Stderr, kill(fmt.Errorf("ended the VM: %w", err)))
-				explain(folder, owner, "the VM was ended because "+err.Error())
-				return nil
+				return end(err)
+			}
+			if !looking {
+				looking = true
+				go func() { looked <- rules.look() }()
 			}
 		}
 	}
@@ -186,7 +210,7 @@ const keepDisk = 1 << 30
 
 // Replaced in tests.
 var (
-	diskEvery = 2 * time.Second
+	lookEvery = 2 * time.Second // at the disk and at the rules
 	freeDisk  = func(f *os.File) (uint64, error) {
 		var s syscall.Statfs_t
 		err := syscall.Fstatfs(int(f.Fd()), &s)

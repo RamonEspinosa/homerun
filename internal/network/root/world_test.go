@@ -79,7 +79,7 @@ func TestBlock(t *testing.T) {
 	if out, err := namespaced("nft", "list", "ruleset").CombinedOutput(); err != nil {
 		t.Skipf("nft may not work in unprivileged namespaces here: %v: %s", err, out)
 	}
-	args := []string{"-test.run=^TestBlock$", "-test.timeout=5m"}
+	args := []string{"-test.run=^TestBlock$", "-test.timeout=8m"}
 	if testing.Verbose() {
 		args = append(args, "-test.v")
 	}
@@ -519,6 +519,7 @@ func reached(probes []runner.Probe) (out []string) {
 
 func inWorld(t *testing.T) {
 	slotUID = func(block.Slot) int { return 0 } // the only user here
+	lookEvery = time.Hour                       // tests below remove rules on purpose
 	sh(t, build)
 	sh(t, "mkdir -p "+block.Lib+" && cp /proc/"+fmt.Sprint(os.Getpid())+"/exe "+block.Lib+"/jailer")
 	if err := os.MkdirAll(block.Run, 0o755); err != nil {
@@ -719,7 +720,11 @@ func inWorld(t *testing.T) {
 			if err := NetUp(); err != nil {
 				t.Fatal(err)
 			}
-			in := linkCommands(1, block.Rules{})[1]
+			r, err := rules()
+			if err != nil {
+				t.Fatal(err)
+			}
+			in := linkCommands(1, r)[1]
 			if _, err := run(in.stdin, in.args[0], in.args[1:]...); err != nil {
 				t.Fatal(err)
 			}
@@ -812,18 +817,17 @@ ip -n g1 neigh replace 2606:4700:4700::1111 lladdr $gw dev eth0`)
 		}
 	})
 
-	t.Run("each set of rules is enough for private addresses", func(t *testing.T) {
+	t.Run("each set of rules is enough", func(t *testing.T) {
 		sh(t, "nft delete table inet homerun; iptables -P FORWARD ACCEPT")
-		for _, a := range []string{"192.168.77.2:22", "192.168.77.2:8080", "192.168.77.1:80", "100.90.0.2:80", "172.17.0.2:80", "198.19.2.2:80", "198.19.1.5:22"} {
-			if dial("g1", a) {
-				t.Errorf("without the machine's rules a VM reached %s", a)
-			}
+		// Without the machine's rules, nothing gives a VM's packets another sender. So
+		// that an answer finds its way back, whatever a VM may reach:
+		sh(t, "iptables -t nat -A POSTROUTING -s 198.19.0.0/16 -j MASQUERADE")
+		blocked(t)
+		if !dial("g1", "1.1.1.1:443") {
+			t.Error("a VM has no internet, so this test shows nothing")
 		}
-		if _, err := prove(t); err == nil {
-			t.Error("the gate opened without the machine's rules")
-		} else {
-			t.Logf("gate: %v", err)
-		}
+		passes(t)
+		sh(t, "iptables -t nat -D POSTROUTING -s 198.19.0.0/16 -j MASQUERADE")
 		sh(t, "iptables -P FORWARD DROP")
 		if dial("g1", "1.1.1.1:443") {
 			t.Error("without our table, Docker's rules let a VM through")
@@ -898,12 +902,12 @@ ip -n g1 neigh replace 2606:4700:4700::1111 lladdr $gw dev eth0`)
 	})
 
 	t.Run("a VM ends before the disk is full", func(t *testing.T) {
-		oldFree, oldEvery := freeDisk, diskEvery
-		defer func() { freeDisk, diskEvery = oldFree, oldEvery }()
+		oldFree, oldEvery := freeDisk, lookEvery
+		defer func() { freeDisk, lookEvery = oldFree, oldEvery }()
 		var free atomic.Uint64
 		free.Store(keepDisk)
 		freeDisk = func(*os.File) (uint64, error) { return free.Load(), nil }
-		diskEvery = 50 * time.Millisecond
+		lookEvery = 50 * time.Millisecond
 		_, ended := launch(t, 1)
 		select {
 		case err := <-ended:
@@ -921,6 +925,46 @@ ip -n g1 neigh replace 2606:4700:4700::1111 lladdr $gw dev eth0`)
 		}
 		if err := VM(1, "vm", 200); err == nil || !strings.Contains(err.Error(), "nearly full") {
 			t.Errorf("a VM started on a full disk: %v", err)
+		}
+	})
+
+	// await gives the look at the rules some time.
+	await := func(t *testing.T, what string, ok func() bool) {
+		t.Helper()
+		for end := time.Now().Add(15 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("%s did not happen", what)
+			}
+		}
+	}
+	whole := func() bool {
+		unlock, err := lock()
+		if err != nil {
+			return false
+		}
+		defer unlock()
+		ok, err := intact()
+		return ok && err == nil
+	}
+
+	t.Run("rules that another program removes are loaded again", func(t *testing.T) {
+		old := lookEvery
+		defer func() { lookEvery = old }()
+		lookEvery = 100 * time.Millisecond
+		stop := boot(t, 1)
+		defer stop()
+		// The last one is a part of it.
+		for _, how := range []string{"delete table inet homerun", "flush table inet homerun", "flush set inet homerun blocked", "delete rule inet homerun to-machine handle $(nft -a list chain inet homerun to-machine | sed -n 's/.*drop # handle //p')"} {
+			sh(t, "nft "+how)
+			await(t, "loading after "+how, whole)
+			blocked(t)
+			household(t)
+		}
+		passes(t)
+		sh(t, "iptables -F DOCKER-USER") // as when Docker starts again after a flush
+		await(t, "our rule for Docker", func() bool { return strings.Contains(sh(t, "iptables -S DOCKER-USER"), block.Mark) })
+		if out := sh(t, "cat "+ipForward); strings.TrimSpace(out) != "1" {
+			t.Errorf("a machine that forwarded before has ip_forward %s", out)
 		}
 	})
 
@@ -1041,29 +1085,227 @@ ip -n g1 neigh replace 2606:4700:4700::1111 lladdr $gw dev eth0`)
 	})
 
 	t.Run("a machine that did not forward still does not", func(t *testing.T) {
+		old := lookEvery
+		defer func() { lookEvery = old }()
 		sh(t, `iptables -P FORWARD ACCEPT; iptables -F; iptables -X; sysctl -qw net.ipv4.ip_forward=0
+sysctl -qw net.ipv4.conf.all.accept_redirects=0
 ip -n home route add 100.90.0.2 via 192.168.77.2`)
+		state := func() string { return strings.Join(strings.Fields(sh(t, "cat "+ipForward+" "+redirects)), " ") }
+		through := func() bool { return dial("home", "100.90.0.2:80") }
+		without := func(when string) {
+			t.Helper()
+			if got := state(); got != "0 0" || exists(forwarding) {
+				t.Errorf("%s: forwarding and redirects are %s, note %v", when, got, exists(forwarding))
+			}
+			if through() {
+				t.Errorf("%s: the home network reaches Tailscale through this machine", when)
+			}
+		}
+		for s := range block.Slot(2) { // of the tests before; systemd does this for each VM
+			if err := VMEnded(s + 1); err != nil {
+				t.Fatal(err)
+			}
+			if s == 1 {
+				without("loaded, without a VM")
+			}
+		}
+
+		lookEvery = time.Hour
+		stop1, stop2 := boot(t, 1), boot(t, 2)
 		for range 2 {
-			if err := NetUp(); err != nil {
+			if through() {
+				t.Error("the home network reaches Tailscale through this machine now")
+			}
+			passes(t)
+			if err := NetUp(); err != nil { // as for a new public address
 				t.Fatal(err)
 			}
 		}
-		if dial("home", "100.90.0.2:80") {
-			t.Error("the home network reaches Tailscale through this machine now")
-		}
 		sh(t, "nft delete chain inet homerun guard")
-		if !dial("home", "100.90.0.2:80") {
+		if !through() {
 			t.Error("this test shows nothing: there is no way through even without the guard")
 		}
 		if err := NetUp(); err != nil {
 			t.Fatal(err)
 		}
 		household(t)
+		_, _ = stop1, stop2
+		sh(t, fmt.Sprintf("pkill -KILL -x -P %d jailer", os.Getpid()))
+		await(t, "the end of both VMs", func() bool {
+			return !exists(block.State+"/jail/firecracker/homerun1") && !exists(block.State+"/jail/firecracker/homerun2")
+		})
+		if err := VMEnded(1); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(); got != "1 0" { // the device of VM 2 is still there
+			t.Errorf("forwarding stopped before the last VM ended: %s", got)
+		}
+		if err := VMEnded(2); err != nil {
+			t.Fatal(err)
+		}
+		without("after the last VM")
+
+		// A whole flush, as by the settings that come with nftables.
+		lookEvery = 100 * time.Millisecond
+		stop := boot(t, 1)
+		sh(t, "nft flush ruleset")
+		await(t, "loading after a flush", whole)
+		if through() {
+			t.Error("the home network reaches Tailscale through this machine after a flush")
+		}
+		passes(t)
+		stop()
+		if err := VMEnded(1); err != nil {
+			t.Fatal(err)
+		}
+		sh(t, "nft flush ruleset")
+		without("after a flush without a VM")
+
+		// Another program with a bridge came meanwhile and relies on it.
+		stop = boot(t, 1)
+		sh(t, "ip link add virbr7 type bridge")
+		stop()
+		if err := VMEnded(1); err != nil {
+			t.Fatal(err)
+		}
+		if got := state(); got != "1 0" {
+			t.Errorf("a program that came later lost its forwarding: %s", got)
+		}
+		sh(t, "ip link delete virbr7")
+		if err := NetUp(); err != nil {
+			t.Fatal(err)
+		}
+		without("after that program left")
+
+		// From here on nft, ip and iptables fail as the files next to them say.
+		tools, path := t.TempDir(), os.Getenv("PATH")
+		for _, name := range []string{"nft", "ip", "iptables"} {
+			real, err := exec.LookPath(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			script := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in $(cat %s/%s.fails 2>/dev/null || echo none)) exit 1 ;; esac\nexec %s \"$@\"\n", tools, name, real)
+			if err := os.WriteFile(tools+"/"+name, []byte(script), 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}
+		t.Setenv("PATH", tools+":"+path)
+		fails := func(name, what string) {
+			t.Helper()
+			if err := os.WriteFile(tools+"/"+name+".new", []byte(what), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(tools+"/"+name+".new", tools+"/"+name+".fails"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		oldBlind := blindFor
+		defer func() { blindFor = oldBlind }()
+		blindFor = time.Hour
+
+		// A failure that passes ends nothing, and all of it is repaired.
+		sh(t, "sysctl -qw net.ipv4.conf.docker0.forwarding=1") // some forward only there
+		guest, ended := launch(t, 1)
+		_ = guest
+		goesOn := func(when string) {
+			t.Helper()
+			await(t, "repair "+when, whole)
+			if got := state(); got != "1 0" || !exists(block.Ready) {
+				t.Errorf("%s: %s, ready %v", when, got, exists(block.Ready))
+			}
+			select {
+			case err := <-ended:
+				t.Fatalf("%s: the VM ended: %v", when, err)
+			default:
+			}
+		}
+		fails("nft", "*")
+		time.Sleep(time.Second)
+		if got := state(); got != "1 0" || !exists(block.Ready) {
+			t.Errorf("nft did not work, and the block was taken for gone: %s", got)
+		}
+		fails("nft", "none")
+		goesOn("after nft did not work")
+		// One failed load, and then its cause is gone.
+		fails("ip", "*route*")
+		sh(t, "nft delete table inet homerun")
+		await(t, "a failed load", func() bool { return !exists(block.Ready) })
+		fails("ip", "none")
+		goesOn("after a load that failed")
+		if err := os.Remove(block.Ready); err != nil { // as after one that failed at its end
+			t.Fatal(err)
+		}
+		goesOn("after a load that stopped half-way")
+
+		// Rules that cannot be loaded: nothing may go on without them.
+		fails("nft", "-f*")
+		sh(t, "nft delete table inet homerun")
+		end := func(reason string) {
+			t.Helper()
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Error(err)
+				}
+			case <-time.After(20 * time.Second):
+				t.Fatal("the VM still runs")
+			}
+			if why, _ := os.ReadFile(block.Slot(1).Dir() + "/vm/ended"); !strings.Contains(string(why), reason) {
+				t.Errorf("the reason: %q", why)
+			}
+		}
+		end("network block was gone")
+		if exists(block.Ready) {
+			t.Error("the service would take the block for intact")
+		}
+		if got := state(); got != "0 0" || through() {
+			t.Errorf("forwarding goes on without the rules: %s", got)
+		}
+		fails("nft", "none")
+
+		// The last VM ends while the rules cannot be loaded.
+		fails("ip", "*route*")
+		if err := VMEnded(1); err == nil {
+			t.Error("a failure was not reported")
+		}
+		without("a failure after the last VM")
+		if got := strings.TrimSpace(sh(t, "sysctl -n net.ipv4.conf.docker0.forwarding")); got != "1" {
+			t.Errorf("an interface that forwarded before has %s", got)
+		}
+		fails("ip", "none")
+
+		// The last VM ends, and it is not known whether Docker needs the forwarding.
+		if err := NetUp(); err != nil {
+			t.Fatal(err)
+		}
+		stop = boot(t, 1)
+		stop()
+		fails("iptables", "*-S*")
+		if err := VMEnded(1); err == nil || !exists(block.Ready) {
+			t.Errorf("a failure of iptables: %v, ready %v", err, exists(block.Ready))
+		}
+		if through() {
+			t.Error("forwarding goes on without the guard")
+		}
+		fails("iptables", "none")
+		if err := VMEnded(1); err != nil {
+			t.Fatal(err)
+		}
+		without("after iptables worked again")
+
+		// Nobody can tell for too long.
+		blindFor = 300 * time.Millisecond
+		_, ended = launch(t, 1)
+		fails("nft", "*")
+		end("could not be seen")
+		fails("nft", "none")
+		if err := VMEnded(1); err != nil {
+			t.Fatal(err)
+		}
+		without("after that VM")
 		if err := NetDown(); err != nil {
 			t.Fatal(err)
 		}
-		if got := strings.TrimSpace(sh(t, "cat "+ipForward)); got != "0" {
-			t.Errorf("forwarding stayed %s", got)
-		}
+		without("after the removal")
 	})
 }

@@ -6,8 +6,9 @@
 //	VM eth0 --- tap0 [namespace homerunN] out0 --- homerunN [the machine] --- internet
 //
 // The rules are applied twice, in the namespace and on the machine. Either set
-// alone keeps VMs from every address in Blocked, so a firewall tool that wipes
-// the machine's rules does not open the home network to running VMs.
+// alone keeps VMs from every address in Blocked, and from this machine's addresses
+// and networks as they were when the VM started. So a firewall tool that wipes the
+// machine's rules opens nothing to running VMs, until those are loaded again.
 package block
 
 import (
@@ -43,6 +44,10 @@ const (
 	StrictARP = "net.ipv4.conf.all.rp_filter=1 net.ipv4.conf.default.rp_filter=1 " +
 		"net.ipv4.conf.all.arp_ignore=2 net.ipv4.conf.default.arp_ignore=2 " +
 		"net.ipv4.conf.all.arp_accept=0 net.ipv4.conf.default.arp_accept=0"
+
+	// LoadedAgain is what the root helper logs when it had to put the machine's rules
+	// back while a VM ran.
+	LoadedAgain = "the firewall rules for job VMs were gone or changed while a VM ran; they are loaded again"
 
 	// maxConns is per VM. Even small machines can track 65536 in all.
 	maxConns = 4096
@@ -92,7 +97,7 @@ func (s Slot) Inner() netip.Addr   { return s.addr(6) } // out0
 type Rules struct {
 	// Routes are networks that this machine has a route to, other than the
 	// default one: the home network even if it has public addresses, Docker's
-	// networks, VPNs.
+	// networks, VPNs. This machine's own addresses are among them, too.
 	Routes []netip.Prefix
 	// Public is the home's address on the internet. Routers often lead it back
 	// into the home network. Zero if not known.
@@ -245,7 +250,6 @@ func (r Rules) Machine() string {
 // Inner returns the rules for the VM's namespace. Nothing in the namespace
 // itself may use the network, so a process that broke out of the VM cannot.
 func (r Rules) Inner(s Slot) string {
-	r.Routes, r.Public = nil, netip.Addr{}
 	neighbours := ""
 	if r.Open { // IPv6 needs them, as IPv4 needs ARP
 		neighbours = "\t\tmeta l4proto ipv6-icmp accept\n"

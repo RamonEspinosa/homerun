@@ -54,6 +54,7 @@ func TestSystemdKnowsTheSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	stopPost := ""
 	unit, service := "[Unit]\n", "[Service]\nType=notify\nExecStart=/bin/true\n"
 	for _, a := range args {
 		p, ok := strings.CutPrefix(a, "--property=")
@@ -62,9 +63,15 @@ func TestSystemdKnowsTheSettings(t *testing.T) {
 		case strings.HasPrefix(p, "Requires="): // is not installed here
 		case strings.HasPrefix(p, "After="):
 			unit += p + "\n"
+		case strings.HasPrefix(p, "ExecStopPost="):
+			stopPost = p
+			service += "ExecStopPost=/bin/true vm-ended 1\n" // the helper is not there
 		default:
 			service += p + "\n"
 		}
+	}
+	if stopPost != "ExecStopPost="+block.Helper+" vm-ended 1" {
+		t.Errorf("after the VM: %q", stopPost)
 	}
 	f := filepath.Join(t.TempDir(), "homerun-vm-1.service")
 	if err := os.WriteFile(f, []byte(unit+service), 0o644); err != nil {

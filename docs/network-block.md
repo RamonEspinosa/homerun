@@ -50,7 +50,9 @@ Between those runs, root uses only its own copies. The account can then ask for 
 VM eth0 --- tap0 [namespace homerunN] out0 --- homerunN [machine] --- internet
 ```
 
-The rules are in `internal/network/block`. They sit in the nftables table `inet homerun`, twice: on the machine, and in each VM's namespace. If another tool wipes the machine's rules, the second set still protects private addresses.
+The rules are in `internal/network/block`. They sit in the nftables table `inet homerun`, twice: on the machine, and in each VM's namespace. The second set also has this machine's own addresses, the networks it has a route to and the home's public address, as they were when the VM started.
+
+**If another program removes the machine's rules,** such as `nft flush ruleset` or a restart of `nftables.service`, the second set still protects all of these. While a VM runs, the root helper looks every 2 seconds and loads the machine's rules again, which `journalctl -u 'homerun-vm-*'` shows. If that fails three times in a row, or it cannot look for a minute, it ends the VMs. As long as the rules cannot be loaded, `homerun status` says that the network block is not in place. Without a VM, the next one loads them before it starts. A flush also removes Docker's rules, and only a restart of Docker brings those back.
 
 - **Blocked:** every address of the machine; private, link-local, multicast and Tailscale ranges; every network the machine has a route to; the home's public address; other VMs; IPv6; any source address but the VM's own.
 - **DNS** only to Cloudflare, Quad9 and Google.
@@ -70,7 +72,9 @@ iptables -I DOCKER-USER 1 -m mark --mark 0x8000000/0x8000000 -j ACCEPT
 
 `DOCKER-USER` is the chain Docker provides for this. The mark is set only by our own table, after all checks, so the rule lets nothing through without it. Without Docker but with ufw, the rule goes in `FORWARD`.
 
-If packet forwarding was off, it is turned on, together with a rule that forwards nothing new for others. Uninstall reverses both.
+If packet forwarding was off, it is on only while a VM runs, together with rules that forward nothing new for others. After the last VM it is turned off again, also if that VM was killed. It stays on if Docker, or another program with a network bridge, came meanwhile: that one needs it, too. Then nobody looks after the rules between VMs.
+
+**If this machine is a router,** such as for WireGuard or Tailscale without a bridge, set `net.ipv4.ip_forward=1` in a file in `/etc/sysctl.d` and restart it. It then counts as a machine that forwarded before, and nothing is changed. If a VPN only turns forwarding on while a VM runs, that ends with the last VM.
 
 What the dry run does not list: Firecracker's download into your own folder, short-lived files in `/run`, and that `homerun` asks OpenDNS or Amazon for the home's public address, which it keeps in `/var/lib/homerun/public`.
 
@@ -82,7 +86,9 @@ With firewalld, or a VPN that takes all traffic, VMs may get no internet. The ch
 - A job can keep the processor busy with packets that are then dropped.
 - A changed public address is noticed by each check, which always looks, and when a job's VM starts, but then only if the last look was 10 minutes ago. Until then a job could reach what the router offers on the new address, as anyone on the internet can.
 - With two internet lines, only one public address is blocked at a time. A job could reach what the router offers on the other one, as anyone on the internet can.
-- If the home network has public addresses and they change, a running job is not kept from the new ones until the next VM starts. Private ranges are always blocked.
+- If the home network has public addresses and they change, a running job is not kept from the new ones until the next VM starts. Private ranges are always blocked. After any change to the firewall or the network, `sudo systemctl reload homerun-net.service` does that at once.
+- If another program removes the machine's rules while a VM runs, up to about 2 seconds pass before they are back. Meanwhile a machine that did not forward packets before can forward some for its neighbours, and a job is kept only from the addresses that were known when its VM started.
+- Root helpers from v0.2.0 and before do not look for removed rules, know fewer addresses in the second set, and leave forwarding on. `homerun status` says so, and `homerun setup` replaces them. If VMs run meanwhile, or if the machine has a network bridge, forwarding can stay on until the next restart of the machine.
 - A process that escapes from the VM into the jail has no network and no other files, but can still attack the kernel of the machine, and fill the disk down to 1 GB.
 
 ## Public repos

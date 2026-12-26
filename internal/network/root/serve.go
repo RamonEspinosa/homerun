@@ -104,6 +104,8 @@ func startArgs(q block.Request) ([]string, error) {
 		fmt.Sprintf("--property=MemoryHigh=%dM", q.MemoryMB+softMB), fmt.Sprintf("--property=MemoryMax=%dM", q.MemoryMB+hardMB),
 		"--property=MemorySwapMax=0", "--property=OOMPolicy=continue",
 		"--property=CPUWeight=20", "--property=IOWeight=20", "--property=TasksMax=128", "--property=OOMScoreAdjust=500",
+		// Also when the VM was killed. Forwarding must not stay on without one.
+		fmt.Sprintf("--property=ExecStopPost=%s vm-ended %d", block.Helper, int(q.Slot)),
 		block.Helper, "vm", fmt.Sprint(int(q.Slot)), q.ID, fmt.Sprint(q.ConsoleBytes),
 	}, nil
 }
