@@ -54,7 +54,7 @@ The rules are in `internal/network/block`. They sit in the nftables table `inet 
 
 **If another program removes the machine's rules,** such as `nft flush ruleset` or a restart of `nftables.service`, the second set still protects all of these. While a VM runs, the root helper looks every 2 seconds and loads the machine's rules again, which `journalctl -u 'homerun-vm-*'` shows. If that fails three times in a row, or it cannot look for a minute, it ends the VMs. As long as the rules cannot be loaded, `homerun status` says that the network block is not in place. Without a VM, the next one loads them before it starts. A flush also removes Docker's rules, and only a restart of Docker brings those back.
 
-- **Blocked:** every address of the machine; private, link-local, multicast and Tailscale ranges; every network the machine has a route to; the home's public address; other VMs; IPv6; any source address but the VM's own.
+- **Blocked:** every address of the machine; private, link-local, multicast and Tailscale ranges; Azure's address for its machines (168.63.129.16); every network the machine has a route to; the home's public address; other VMs; IPv6; any source address but the VM's own.
 - **DNS** only to Cloudflare, Quad9 and Google.
 - **Limits:** 4096 connections per VM, and 400 new ones per second after a burst of 4000.
 - **ARP:** a VM that invents senders is not answered, and the kernel does not remember them. Its table is shared by the whole machine, and a full one would cut the machine off from its network. Root helpers from before v0.2.0 lack this; `homerun status` says so, and `homerun setup` replaces them. After that, no job gets a VM from before; one that already runs keeps the old settings until it ends.
