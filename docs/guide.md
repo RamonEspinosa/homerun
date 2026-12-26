@@ -17,7 +17,7 @@ The program is free. You need a machine, and some time once: most of it is the b
 - A job can read the secrets that its workflow gets, as on GitHub.
 - A job uses your internet connection, from your home address, and can use all of its speed.
 - Whoever can push to the default branch can put something bad into that repo's cache. `homerun cache clear owner/repo` deletes it.
-- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only private repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), that is everybody.
+- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only private repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), anybody can send code.
 - A new version of `homerun` that installs itself has your account on that machine, as with any program that updates itself. See [Updates](#updates).
 - The GitHub token stays on the machine, readable only by you. It can change the settings of the repos in it, because GitHub has no narrower permission for the runners of a repo. For an organization there is one, which `homerun` then asks for; that is not tested.
 
