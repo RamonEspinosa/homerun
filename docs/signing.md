@@ -14,7 +14,7 @@ A machine takes a program or a VM image only if you signed the list that names i
 - **A signing computer**, on which no jobs and no agents run, with git, python3 and ssh-keygen (on a Mac: `xcode-select --install`) and [Go](https://go.dev/dl). For Windows, see [below](#on-windows). The commands expect a clone of this repo in `~/homerun`.
 - **A passphrase** of several words. Write it on paper, away from that computer. Nobody can recover it.
 - **A place for a spare signer**, with a passphrase of its own: a USB stick, or another computer without jobs and agents. You can start without and [add it later](#add-a-spare). Do that before other people use `homerun`: if your only signer is lost, somebody has to go to every machine.
-- **The computers that build the images.** Each kind is built and tested on a machine of its own kind: `x86_64` on an Intel or AMD machine, `arm64` on the Raspberry Pi. One of them, called *the builder* here, also uploads the release.
+- **The computer that builds the image:** an Intel or AMD machine, called *the builder* here. It also uploads the release.
 
 A *signer* is a folder with a private part, locked by a passphrase, and a public line. **Never put that folder on the Raspberry Pi**, on any computer that runs jobs or agents, on GitHub or in a synced folder. Let no agent run on the signing computer while you sign.
 
@@ -171,8 +171,8 @@ Do this when there is something new, above all a fix for a security hole. Nothin
    ```
 
    - The program needs a version that was never used, such as `v0.1.0`.
-   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end.
-   - **A list has one image version, for the kinds of machines that it names.** One with a new image for `arm64` alone takes the `x86_64` image off the list: such machines keep what they have, but get no newer image, and new ones find none. To serve both, build the same `IMAGE_VERSION` on a machine of each kind, copy the folder `~/.cache/homerun-build/out/arm64` or `.../x86_64` from one to the same place on the other, and use `--image arm64,x86_64`.
+   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. Then `python3 -I image/sources.py collect` gets the source that must go with it. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
+   - **A list has one image version, for the kinds of machines that it names.** For now that is `x86_64` alone, because the licences and sources are collected for that one, and `publish.sh` refuses others.
    - Leave out `--program` or `--image` below if that part has nothing new. If neither has, use `--renew` in place of both.
 
 2. **On the builder**, look at what would be released, here for Intel and AMD machines. The program is always built for both kinds.
@@ -375,7 +375,7 @@ If a machine installed something that you did not sign off, updates cannot repai
 ## What this does not protect from
 
 - **What you sign.** The list shows commits, and only you can judge them.
-- **The computers that build the VM images.** `sign` compares the program with its source, but not the image, which is too large to build again. The checksum that you sign is the one that the builder gives. So whoever controls the Pi or the x86 machine that builds, where jobs or agents may run, too, decides what is in the image, and could read the code and secrets of every job on every machine that takes it.
+- **The computer that builds the VM image.** `sign` compares the program with its source, but not the image, which is too large to build again. The checksum that you sign is the one that the builder gives. So whoever controls the machine that builds, where jobs or agents may run, too, decides what is in the image, and could read the code and secrets of every job on every machine that takes it.
 - **`./install` and `homerun update --source`.** They build what is in the repo, without a signature. Once releases are on, plain `homerun update` never does that by itself. A machine for which nothing is published, such as a Mac, therefore needs `--source` each time. The first clone has to be trusted, too.
 - **A machine whose clock is wrong.** It could take a list after its 60 days.
 - **A machine that has lost what it remembers.** The number of the last list is in its state folder and in its settings folder. If both are lost, it could take a list that you signed earlier, but never a version older than the one installed.

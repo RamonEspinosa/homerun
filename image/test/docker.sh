@@ -31,6 +31,10 @@ D
 docker build -q -t test-image . >/dev/null
 [ "$(docker run --rm test-image)" = built ]; echo "image built and run"
 
+step "init in a container"
+# docker-init is Ubuntu's build of tini, not Docker's. Without it, the shell would be process 1.
+[ "$(docker run --rm --init alpine:3.22 cat /proc/1/comm)" = docker-init ]; echo "docker run --init: ok"
+
 step "compose"
 mkdir -p site; echo "hello from compose" > site/index.html
 cat > compose.yaml <<'C'

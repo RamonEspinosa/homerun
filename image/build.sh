@@ -59,6 +59,10 @@ need_disk() { # <GiB>: size of the build disk, on top of 3 GiB that must stay fr
   [ "$free" -gt $((($1 + 3) * 1024)) ] || die "only $free MiB free; this step needs $1 GiB plus 3 GiB reserve"
 }
 sha() { local v="$1_SHA256_$2"; echo "${!v}"; }
+inputs() { # what a part is made from; sources.py compares it before an image is published
+  (cd "$here" && find build.sh vm.py builder kernel rootfs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+  grep -Ev '^(#|UBUNTU_SOURCE_SNAPSHOTS=|[[:space:]]*$)' "$here/versions.env" | sha256sum | sed 's/-$/versions.env/'
+}
 fetch() { # <file name> <sha256> <url>
   local file=$downloads/$1
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
@@ -118,6 +122,9 @@ build_vm() { # <script> <input files...>; leaves the result in $tmp/result
   rm "$tmp/output.img"
 }
 
+rm -f "$out/build.sha256"
+inputs > "$tmp/inputs"
+
 if [ $part != rootfs ]; then
   need_disk 3
   fetch "linux-$KERNEL_VERSION.tar.xz" "$KERNEL_SHA256" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.tar.xz"
@@ -128,6 +135,7 @@ if [ $part != rootfs ]; then
   cp "$downloads/base-$FC_ARCH.config" "$tmp/k/base.config"
   build_vm kernel "$tmp/k/kernel.tar.xz" "$tmp/k/base.config" "$here/kernel/job.config"
   mv "$tmp/result/vmlinux" "$tmp/result/kernel.config" "$out/"
+  cp "$tmp/inputs" "$out/kernel.inputs"
   rm -rf "$tmp/result"
 fi
 
@@ -143,17 +151,12 @@ if [ $part != kernel ]; then
   put "node.tar.xz" "$(sha NODE "$DEB_ARCH")" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$x_arch.tar.xz"
   put "gh.tar.gz" "$(sha GH "$DEB_ARCH")" "$github/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$gh_arch.tar.gz"
   put "yq" "$(sha YQ "$DEB_ARCH")" "$github/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$gh_arch"
-  put "qemu.tar.gz" "$(sha QEMU "$DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$gh_arch.tar.gz"
-  # The build VM needs its own emulator when it builds for the other architecture.
-  fetch "qemu.tar.gz-$HOST_DEB_ARCH" "$(sha QEMU "$HOST_DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$HOST_DEB_ARCH.tar.gz"
-  cp "$downloads/qemu.tar.gz-$HOST_DEB_ARCH" "$tmp/r/host-qemu.tar.gz"
   fetch docker.asc "$DOCKER_KEY_SHA256" https://download.docker.com/linux/ubuntu/gpg
   cp "$downloads/docker.asc" "$tmp/r/"
   tar -C "$here/rootfs" -cf "$tmp/r/overlay.tar" .
   build_vm rootfs "$tmp/r"/*
-  mv "$tmp/result/rootfs.img" "$tmp/result/packages.txt" "$out/"
+  mv "$tmp/result/"{rootfs.img,packages.txt,sources.txt,licences.txt} "$out/"
+  cp "$tmp/inputs" "$out/rootfs.inputs"
 fi
 
 [ -f "$out/vmlinux" ] && [ -f "$out/rootfs.img" ] || exit 0
@@ -178,4 +181,9 @@ with open(os.path.join(out, "manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 PY
+# For release/publish.sh, unless a part is from before this list was made.
+if [ -f "$out/kernel.inputs" ] && [ -f "$out/rootfs.inputs" ]; then
+  (cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt kernel.inputs rootfs.inputs manifest.json) > "$tmp/list"
+  mv "$tmp/list" "$out/build.sha256"
+fi
 cat "$out/manifest.json"
