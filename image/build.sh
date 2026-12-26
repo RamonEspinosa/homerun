@@ -143,17 +143,11 @@ if [ $part != kernel ]; then
   put "node.tar.xz" "$(sha NODE "$DEB_ARCH")" "https://nodejs.org/dist/v$NODE_VERSION/node-v$NODE_VERSION-linux-$x_arch.tar.xz"
   put "gh.tar.gz" "$(sha GH "$DEB_ARCH")" "$github/cli/cli/releases/download/v$GH_VERSION/gh_${GH_VERSION}_linux_$gh_arch.tar.gz"
   put "yq" "$(sha YQ "$DEB_ARCH")" "$github/mikefarah/yq/releases/download/v$YQ_VERSION/yq_linux_$gh_arch"
-  put "qemu.tar.gz" "$(sha QEMU "$DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$gh_arch.tar.gz"
-  # The build VM needs its own emulator when it builds for the other architecture.
-  fetch "qemu.tar.gz-$HOST_DEB_ARCH" "$(sha QEMU "$HOST_DEB_ARCH")" \
-    "$github/tonistiigi/binfmt/releases/download/deploy/$QEMU_TAG/qemu_${QEMU_VERSION}_linux-$HOST_DEB_ARCH.tar.gz"
-  cp "$downloads/qemu.tar.gz-$HOST_DEB_ARCH" "$tmp/r/host-qemu.tar.gz"
   fetch docker.asc "$DOCKER_KEY_SHA256" https://download.docker.com/linux/ubuntu/gpg
   cp "$downloads/docker.asc" "$tmp/r/"
   tar -C "$here/rootfs" -cf "$tmp/r/overlay.tar" .
   build_vm rootfs "$tmp/r"/*
-  mv "$tmp/result/rootfs.img" "$tmp/result/packages.txt" "$out/"
+  mv "$tmp/result/"{rootfs.img,packages.txt,sources.txt,licences.txt} "$out/"
 fi
 
 [ -f "$out/vmlinux" ] && [ -f "$out/rootfs.img" ] || exit 0
@@ -178,4 +172,6 @@ with open(os.path.join(out, "manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 PY
+# So that release/publish.sh sees if they do not belong together.
+(cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt manifest.json > build.sha256)
 cat "$out/manifest.json"

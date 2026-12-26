@@ -1,0 +1,18 @@
+# Made by image/notices.py: parts of Go programs in the image whose licence asks
+# for their source, with the SHA-256 of the archive at proxy.golang.org.
+github.com/cyphar/filepath-securejoin v0.7.0 601684f1d3cfc8391cbaf7e5973b0485db6a5037426d9cccf47935ca0a4d65dd
+github.com/hashicorp/errwrap v1.1.0 209ae99bc039443e28e4d6bb66517d1756d9468b7578d31f1b63a28103d8e18c
+github.com/hashicorp/go-cleanhttp v0.5.2 e9f3dcfcb33172ba499b4f8e888169252d7f1e072082182124a6e2053523f7df
+github.com/hashicorp/go-cty-funcs v0.0.0-20250818135842-6aab67130928 2327c2ddc72ca6a0c8d88b7fd360f27dbc0e168d8a9f21d95a4d36a2890666f3
+github.com/hashicorp/go-immutable-radix/v2 v2.1.0 60e7f581c8055e474b1ff5a9d88a68a9f755d0b3dc6d8e05fc0556b6e86de995
+github.com/hashicorp/go-immutable-radix v1.3.1 47f3d79b57082d5db3f966547ad4de2a00544dfb362790fbf2cef1a161b4de3f
+github.com/hashicorp/go-memdb v1.3.5 650d4b48f84a028141ec34a6408a9771ac57ab12afd89b40a2bdaef17bfdfe77
+github.com/hashicorp/go-multierror v1.1.1 972cd841ee51fdeac69c5a301e57f8ea27aebf15fddd7f621d5c240f28c3000c
+github.com/hashicorp/go-sockaddr v1.0.7 53ea8d77b68056fe7f40a53338aa73ed6ddca9558fe1156804070a060f1a930f
+github.com/hashicorp/go-version v1.9.0 b6c05489bf11a28c81cf38119782284c859d6c2d193b811d3f0117592eb31fcb
+github.com/hashicorp/golang-lru/v2 v2.0.7 2eb92ff13970bccd460efae14255bfc03bb51474da0137e477a60f95561acc30
+github.com/hashicorp/golang-lru v1.0.2 175d78ffe7391f3f6369cf58ddb87fc51016ba61f2de25bf4ea3962a0b4a0fac
+github.com/hashicorp/hcl/v2 v2.24.0 53fd4e96ac9c190e192759daf49b63397865214d337ab5f6dbf6e68c1b0f4810
+github.com/hashicorp/hcl/v2 v2.25.0 983c3197df7ce636127e4300c285782eaa0f70b55ae421c6885684c2321b85c2
+github.com/hashicorp/memberlist v0.7.0 a77ea0b0c1bc0120cdcaf5ba34b1e95971b566d05f9eba7ac36191aedd83ff4d
+github.com/spdx/tools-golang v0.5.7 32878e7a65f75f87dc89375504f0e5950c2a9881eeeee1ebcf4721bc5d4dc81c

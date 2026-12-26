@@ -1,3 +1,6 @@
+This is the homerun job image. It is built from Ubuntu packages and from others. It
+is not made or endorsed by Canonical or Docker.
+
 The files of this image that come from the homerun project, such as those in
 /usr/lib/ci-runners:
 
@@ -7,4 +10,7 @@ Licensed under the Apache License, Version 2.0. The text is in
 /usr/share/common-licenses/Apache-2.0 and at
 https://www.apache.org/licenses/LICENSE-2.0
 
-Everything else in this image has a licence of its own.
+Everything else in this image has a licence of its own. The folders beside this one
+have them, and THIRD-PARTY.txt has those of the parts of Docker's programs, gh, yq
+and GitHub's runner. The source of the GPL and LGPL parts is in the same release as
+the image: https://github.com/RamonEspinosa/homerun/releases
