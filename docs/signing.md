@@ -171,8 +171,8 @@ Do this when there is something new, above all a fix for a security hole. Nothin
    ```
 
    - The program needs a version that was never used, such as `v0.1.0`.
-   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end.
-   - **A list has one image version, for the kinds of machines that it names.** One with a new image for `arm64` alone takes the `x86_64` image off the list: such machines keep what they have, but get no newer image, and new ones find none. To serve both, build the same `IMAGE_VERSION` on a machine of each kind, copy the folder `~/.cache/homerun-build/out/arm64` or `.../x86_64` from one to the same place on the other, and use `--image arm64,x86_64`.
+   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. Then `python3 -I image/sources.py collect` gets the source that must go with it. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
+   - **A list has one image version, for the kinds of machines that it names.** For now that is `x86_64` alone, because the licences and sources are collected for that one, and `publish.sh` refuses others.
    - Leave out `--program` or `--image` below if that part has nothing new. If neither has, use `--renew` in place of both.
 
 2. **On the builder**, look at what would be released, here for Intel and AMD machines. The program is always built for both kinds.

@@ -9,10 +9,12 @@ image/test/run.sh                                   # prove the result in a VM
 image/test/android.sh                               # try Android tests on a device, x86_64 only
 image/test/stall.sh                                 # find out why a VM loses its network while it writes
 python3 image/test/agent_test.py                    # test the guest agent alone, without a VM
+python3 -I image/sources.py collect                 # get the source that goes with a published image
+mise exec -- python3 -I image/notices.py            # list the licences again, after new versions
 ```
 
 The result is in `~/.cache/homerun-build/out/<arch>/`: `vmlinux`, `rootfs.img`, `manifest.json`,
-plus `kernel.config` and `packages.txt` for reference.
+plus `kernel.config` and `packages.txt` for reference, and `sources.txt`, `licences.txt` and `build.sha256`, which `sources.py` checks before an image is published.
 
 ## Requirements
 
@@ -34,15 +36,28 @@ Inputs are pinned, but two builds are not guaranteed to be identical byte for by
 
 ## Updating
 
-Change `versions.env`, including `IMAGE_VERSION`, then build and test.
+Change `versions.env`, including `IMAGE_VERSION`, run `image/notices.py`, then build and test. The build stops if the notices are for other versions.
 GitHub stops sending jobs to runners that are too old (63 days), but machines [replace the runner by themselves](../docs/runner-updates.md). Raise `RUNNER_VERSION` with each new image: it is what a new machine starts with.
 
 ## Publishing
 
 **No image is published now**, so every machine builds its own. If that changes: after building and testing, `mise exec -- release/publish.sh --image x86_64` shows what a release would hold, and `--publish` uploads it. Machines take it once the owner has [signed](../docs/signing.md) the changed `release/index.json` and it is on the default branch. [docs/updates.md](../docs/updates.md) explains the rest.
 
+- The published image is the **homerun job image**, for x86_64 only. Its name has neither Ubuntu's nor Docker's in it, and every release says that it is built from Ubuntu packages and is not made or endorsed by Canonical or Docker.
 - Raise `IMAGE_VERSION` for every release: a published version never changes.
 - Do not publish an image that has not passed `image/test/run.sh` on a machine of its own kind.
 
-**Licences.** Handing the image to anyone else is distribution. Much of it is GPL software (kernel, Ubuntu packages, QEMU), so version numbers are not enough: offer the complete source beside the image, including the kernel config, Ubuntu's source packages and QEMU's source.
-[SOURCES.md](SOURCES.md) says where the source of each part is, and what is still open. The licence texts are in the image, in `/usr/share/doc`: packages, Node and `gh` bring theirs along, and those of `yq`, QEMU and the GitHub runner are in `rootfs/`. Image 2026.12.24.1 did not have the last three, nor the one of this project's own files.
+**Licences.** Handing the image to anyone else is distribution, and much of it is GPL software. So each release has the complete source of those parts beside the image, and `release/publish.sh` refuses an image if a source or a notice is missing. [SOURCES.md](SOURCES.md) says what is in there.
+
+### Checklist for a new image
+
+There is no schedule: publish one when there is a reason, such as a hole in a tool that jobs use.
+
+1. Raise the versions in `versions.env`: `IMAGE_VERSION`, and `UBUNTU_SNAPSHOT` for newer packages. `QEMU_VERSION` and `TINI_VERSION` must be in that snapshot.
+2. Run `mise exec -- python3 -I image/notices.py`. If it stops, a part has no known licence: look for it, and do not guess.
+3. Look through the difference in `THIRD-PARTY.txt` and `go-sources.txt`. Is there a licence of a new kind? Then find out what it asks for.
+4. Update the versions in [SOURCES.md](SOURCES.md). Run `go test ./release`, and merge all of it.
+5. On an x86_64 machine, on that commit: `image/build.sh && image/test/run.sh`. Wait for `THE IMAGE PASSED`.
+6. Run `python3 -I image/sources.py collect`. It downloads about 1.5 GB the first time, and ends with `the sources are complete`. If a package is `not in Ubuntu's archive at the moments`, it says what to add.
+7. Go on with [Make a release](../docs/signing.md#make-a-release), from step 2.
+8. On a machine without an image, run `homerun setup`. You see `downloaded and checked`.

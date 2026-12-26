@@ -61,7 +61,7 @@ A program built from changed or unpublished source is never replaced automatical
 `release/publish.sh` builds, checks and shows everything without publishing. With `--publish` it uploads the releases and changes `release/index.json`. **Machines take nothing until you have [signed that file](signing.md#make-a-release) on another computer and pushed it.**
 
 ```sh
-image/build.sh && image/test/run.sh
+image/build.sh && image/test/run.sh && python3 -I image/sources.py collect
 mise exec -- release/publish.sh --image x86_64 --program v0.1.0
 ```
 
