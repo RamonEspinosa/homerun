@@ -27,7 +27,7 @@ The program is free. You need a machine, and some time once: most of it is the b
 
 **Not advised:** `homerun` is new and has had no security review. Use it only for private repos whose writers you trust.
 
-Anyone can open a pull request against a public repo, so a stranger's code can run on your machine. It runs inside a VM, but the points above apply to it too, and GitHub [advises against](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) self-hosted runners for public repos. GitHub's standard runners are free for them. The safest is a machine that serves no private repos and holds nothing else. [All the risks, and what `homerun` does about them](network-block.md#public-repos).
+Anyone can open a pull request against a public repo, so a stranger's code can run on your machine. It runs inside a VM, but the points above apply to it too, and GitHub [advises against](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) self-hosted runners for public repos. GitHub's standard runners are free for them. If you serve one anyway, the safest is a machine that serves no private repos and holds nothing else. [All the risks, and what `homerun` does about them](network-block.md#public-repos).
 
 If you still want it:
 
