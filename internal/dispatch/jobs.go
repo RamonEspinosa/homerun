@@ -32,7 +32,8 @@ type JobRecord struct {
 	Result string    `json:"result,omitempty"` // GitHub's word
 	Cache  string    `json:"cache,omitempty"`  // see runner.CacheUser
 	Reason           // why this machine ended it
-	// Private means that strangers could not send it. False also when that is not known.
+	// Private means that its repo was private, as far as this machine had noticed.
+	// False also when that is not known.
 	Private bool `json:"private,omitempty"`
 }
 
@@ -86,7 +87,8 @@ func (d *Dispatcher) record(name, target string, j runner.Job, cache string, why
 		x.Repo = t.String()
 	}
 	if r := d.runs[name]; r != nil && r.target != "" { // without a target, nothing is known of it
-		x.Private = !r.public
+		t := d.targets[strings.ToLower(r.target)] // its repo may have become public since the runner began
+		x.Private = !r.public && (t == nil || !t.public && !d.plan.allowsPublic(t.Target))
 	}
 	put := func(to *string, s string) {
 		if s != "" {
