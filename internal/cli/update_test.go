@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +87,104 @@ func TestSetupDownloadsTheImage(t *testing.T) {
 		t.Error("setup stopped although an image is installed")
 	}
 	m.want(out, "is installed")
+}
+
+// A first setup, from the first command to the installed image, without a build. This
+// machine's own credential does not reach the releases, so there is one for updates.
+func TestFirstSetupInstallsThePublishedImage(t *testing.T) {
+	m := fresh(t)
+	jobs, err := url.Parse(githubapi.DefaultBase) // fresh puts it back
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := fake.New(t)
+	releases, _ := url.Parse(srv.URL)
+	both := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		to := jobs
+		if strings.HasPrefix(r.URL.Path, "/repos/o/project") {
+			to = releases
+		}
+		httputil.NewSingleHostReverseProxy(to).ServeHTTP(w, r)
+	}))
+	t.Cleanup(both.Close)
+	githubapi.DefaultBase = both.URL
+	repo, built := app.Repo, app.Built
+	app.Repo, app.Built = "o/project", "release"
+	t.Cleanup(func() { app.Repo, app.Built = repo, built })
+	if err := credential.Save(updateLogin(m.paths), credential.Credential{Token: secret.New(fake.Token)}); err != nil {
+		t.Fatal(err)
+	}
+	setup := []string{"setup", "--no-system", "--token-file", m.file, "--repo", "o/private"}
+
+	// As long as no image is on the list, setup names the local build.
+	srv.Publish(release.Index{Program: srv.Program("v2", time.Unix(2000, 0), map[string][]byte{app.Name: []byte("v2"), app.Name + "-root": []byte("v2")})})
+	out, _ := m.run("", setup...)
+	m.want(out, "no published image fits this machine")
+	m.want(out, "image/build.sh")
+	if _, err := os.Stat(image.Dir(m.paths)); err == nil {
+		t.Error("something was installed")
+	}
+
+	srv.Publish(release.Index{Image: srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	out, _ = m.run("", setup...)
+	m.want(out, "version 2027.01.01 downloaded and checked")
+	if strings.Contains(out, "image/build.sh") {
+		t.Error("it still asks for a build:", out)
+	}
+	if img, err := image.Open(image.Dir(m.paths)); err != nil || img.ImageVersion != "2027.01.01" {
+		t.Error(img, err)
+	}
+	if from, _ := image.BuildDir(); func() bool { _, err := os.Stat(from); return err == nil }() {
+		t.Error("there is a local build")
+	}
+}
+
+// Whatever is wrong with a published image, a first setup installs nothing of it.
+func TestSetupRefusesAWrongImage(t *testing.T) {
+	const version = "2027.01.01"
+	asset := "rootfs-" + image.Arch() + ".img"
+	for name, c := range map[string]struct {
+		spoil func(*fake.Server)
+		want  string
+	}{
+		"another disk of the same size": {func(s *fake.Server) { s.Put("image-"+version, asset, []byte("dusk")) }, "differs from the checksum"},
+		"the same, and GitHub names no digest": {func(s *fake.Server) {
+			s.Put("image-"+version, asset, []byte("dusk"))
+			s.Set(func(s *fake.Server) { s.NoDigest = true })
+		}, "differs from the checksum"},
+		"another kernel": {func(s *fake.Server) { s.Put("image-"+version, "vmlinux-"+image.Arch(), []byte("bad")) }, "differs from the checksum"},
+		"a list that was changed": {func(s *fake.Server) {
+			index, signature := s.Files()
+			s.Replace(bytes.Replace(index, []byte(version), []byte("2027.01.02"), 1), signature)
+		}, "has signed exactly this list"},
+		"somebody else's signature": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, fake.NewSigner().Sign(index, release.Namespace))
+		}, "has signed exactly this list"},
+		"a signature for something else": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, fake.Owner().Sign(index, "file"))
+		}, "has signed exactly this list"},
+		"no signature": {func(s *fake.Server) {
+			index, _ := s.Files()
+			s.Replace(index, nil)
+		}, "it is not signed"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, srv := published(t)
+			srv.Publish(release.Index{Image: srv.Image(version, image.Contract, []byte("disk"))})
+			c.spoil(srv)
+			out, ok := m.getImage()
+			if ok {
+				t.Error("setup would go on")
+			}
+			m.want(out, c.want)
+			m.want(out, "image/build.sh")
+			if _, err := os.Stat(image.Dir(m.paths)); err == nil {
+				t.Error("something was installed")
+			}
+		})
+	}
 }
 
 // buildImage is what image/build.sh would leave.
