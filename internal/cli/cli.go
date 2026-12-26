@@ -55,7 +55,7 @@ Start with:  ` + app.Name + ` setup`,
 	}
 	cmd.SetOut(u.out)
 	cmd.AddCommand(
-		setupCmd(p, u), repoCmd(p, u), sizeCmd(p, u), cacheCmd(p, u), loginCmd(p, u), configCmd(p, u), statusCmd(p, u), jobsCmd(p, u),
+		setupCmd(p, u), repoCmd(p, u), sizeCmd(p, u), cacheCmd(p, u), loginCmd(p, u), configCmd(p, u), statusCmd(p, u), jobsCmd(p, u), pingCmd(p, u),
 		testCmd(p, u), updateCmd(p, u), uninstallCmd(p, u), serviceCmd(p), systemCmd(u),
 		aboutCmd(p, u), driveTestCmd(u),
 	)
