@@ -28,7 +28,7 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 [Fireactions](https://github.com/hostinger/fireactions) also runs each job in a throwaway Firecracker VM.
 
 - **Take Fireactions** if your repos belong to an organization and you have a server with a spare disk for it. It is the better choice there: Hostinger uses it in production, its VM images are ready to download, and it has Prometheus metrics.
-- **Take `homerun`** if your repos belong to your personal account, which Fireactions does not support, or if the machine is in your home: `homerun` blocks jobs from your home network and needs no disk of its own.
+- **Take `homerun`** if your repos belong to your personal account, which Fireactions does not support, or if the machine is in your home: `homerun` keeps jobs out of your home network and needs no disk of its own. It can also serve an organization, but that is not tested.
 
 [Compared point by point](docs/guide.md#homerun-or-fireactions), as of 26 December 2026.
 

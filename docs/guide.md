@@ -59,16 +59,16 @@ The build of the VM image took 25 minutes on the laptop, and takes up to an hour
 | | homerun | Fireactions |
 |---|---|---|
 | Made for | A person with a spare Linux machine | An organization with [a Linux server](https://fireactions.io/latest/help/faq/), physical or a VM with nested virtualization |
-| Repos of personal accounts | Yes | [No](https://fireactions.io/latest/user-guide/overview/#requirements) ([open request](https://github.com/hostinger/fireactions/issues/299)) |
+| Repos of personal accounts | Yes | [No](https://fireactions.io/latest/user-guide/overview/#requirements) ([source](https://github.com/hostinger/fireactions/blob/v2.2.2/server/config.go#L46), [open request](https://github.com/hostinger/fireactions/issues/299)) |
 | Organizations | Built, not tested | Yes |
 | Storage | Normal disk space | [A dedicated block device](https://fireactions.io/latest/user-guide/installation/#prerequisites), which setup wipes |
 | Home network | Blocked, and checked before taking jobs | No block in [the documented setup](https://fireactions.io/latest/user-guide/installation/#configure-cni-network) |
 | Cache between jobs | Built in | [Not built in](https://fireactions.io/latest/); a [Docker registry mirror](https://fireactions.io/latest/tutorials/docker-registry-mirror/) can be added |
 | VM image | [Built on your machine](#the-vm-image) | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
 | Monitoring | `homerun status` and `homerun jobs` | [Prometheus metrics](https://fireactions.io/latest/user-guide/metrics/), and [commands](https://fireactions.io/latest/reference/cli/) such as `fireactions ps` |
-| Track record | New | [Since 2023](https://github.com/hostinger/fireactions/commit/b9960186c7eb695fbb0a8c59f8194d8604e72ee4), [used in production](https://fireactions.io/latest/user-guide/overview/#is-it-ready-for-production) at Hostinger |
+| Track record | New | [Since 2023](https://github.com/hostinger/fireactions/commit/b9960186c7eb695fbb0a8c59f8194d8604e72ee4), [used in production](https://fireactions.io/latest/user-guide/overview/#is-it-ready-for-production) at Hostinger; its docs still call it early |
 
-**Fireactions is the better choice** for an organization with a server and a disk to give it, above all if you want metrics or a tool with a longer record. **`homerun` is the better choice** for the repos of a personal account, or for a machine in your home network.
+**Fireactions is the better choice** for an organization with a server and a disk to give it, above all if you want metrics or a tool with a longer record. **`homerun` is the better choice** for the repos of a personal account, or for a machine in your home network. With an organization's repos, it is not tested.
 
 ## Set up
 
