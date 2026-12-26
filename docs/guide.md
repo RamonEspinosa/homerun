@@ -90,9 +90,15 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 **2. Get the program.** `./install` downloads what it needs and builds the source. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
 
-**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts after you log out and in again. Running jobs does not need the group. You should see `THE IMAGE PASSED` at the end.
+**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts only after a new login. That is why step 3 restarts the machine; `id -nG` then shows `kvm`. Running jobs does not need the group. Over SSH, build inside `tmux`, so that a lost connection does not stop it. You should see `THE IMAGE PASSED` at the end.
 
-**On Ubuntu, the `sysctl` line switches off a protection:** normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
+**On Ubuntu, the build also needs this**, before it starts:
+
+```sh
+sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+```
+
+It switches off a protection: normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
 
 **4. Set up.** In a new terminal, `homerun` works without the folder in front. Setup asks for a GitHub token, with a link that creates the right one: pick only the repos that this machine should serve. Then it asks for the repos to serve and once for your `sudo` password. After `FAIL`, the reason is above it, and a first setup has taken its system changes back. Fix it and run `homerun setup` again; your answers are saved. `homerun setup --dry-run` shows every system change without making any.
 
@@ -312,7 +318,7 @@ Two sizes were tried with 92 real jobs of one repo on the x86 laptop, and all pa
 git pull --ff-only && image/build.sh && image/test/run.sh && homerun setup
 ```
 
-On Ubuntu, the `sysctl` line of [step 3](../README.md#quick-start) comes first. No signature protects what `git pull` brings, so look at the latest commits before that. It helps only if the maintainer has raised the versions in `image/versions.env`; you can change them there yourself.
+On Ubuntu, [the `sysctl` line](#set-up) comes first. No signature protects what `git pull` brings, so look at the latest commits before that. It helps only if the maintainer has raised the versions in `image/versions.env`; you can change them there yourself.
 
 **An image up to version 2026.12.24.1** cannot take another runner. If `homerun status` says that the image is over 45 days old, build one more.
 
