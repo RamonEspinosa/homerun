@@ -1,18 +1,18 @@
 {
   "format": 1,
-  "number": 3,
-  "expires": 1803505971,
+  "number": 4,
+  "expires": 1803511233,
   "program": {
-    "version": "v0.3.0",
-    "tag": "v0.3.0",
-    "commit": "5ff33ddbadda64b2c2ce76ab1321a026b3aeb377",
-    "time": 1798318823,
+    "version": "v0.3.1",
+    "tag": "v0.3.1",
+    "commit": "ca97d92136738d2214dabb51c0232ac097541950",
+    "time": 1798326924,
     "files": {
       "linux-arm64": {
         "homerun": {
           "asset": "homerun-linux-arm64",
-          "size": 16153978,
-          "sha256": "4c1bd9d96a2e4afb13fab1899196eb5c1041722f654a4988db790eeb42d228ca"
+          "size": 16221143,
+          "sha256": "88c7f393fce36259bd6976baf862958a225b8f58b8c624b4087c81dd3941bb03"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-arm64",
@@ -23,8 +23,8 @@
       "linux-amd64": {
         "homerun": {
           "asset": "homerun-linux-amd64",
-          "size": 17527679,
-          "sha256": "4073a3f5a507ef880b10b48653ffdcf85f8280bb9a7a841df207d9864eb56d25"
+          "size": 17539604,
+          "sha256": "3676e238781e2ab719667ffe7bc362dc13fad86b6d2a15387d7cac6a9ce4b772"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-amd64",
