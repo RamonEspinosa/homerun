@@ -2,6 +2,8 @@
 
 `homerun` turns your Linux machine into a runner for the GitHub Actions jobs of your repos.
 
+> **New, and not security reviewed.** Use it only for private repos whose writers you trust. [What is safe, and what is not](#safety).
+
 ## Why
 
 Private repos get [limited monthly Actions usage](https://docs.github.com/en/billing/concepts/product-billing/github-actions). CI-heavy projects use it up, then pay or stop.
@@ -21,7 +23,7 @@ Yes, if:
 - you have a Linux machine (Intel, AMD or ARM) that is mostly on and idle
 - you don't want other people's code, or your own dependencies, running directly on it
 
-If your repos are public, GitHub's standard runners are [free for you](https://docs.github.com/en/actions/concepts/billing-and-usage); `homerun` serves them only if you allow it with `homerun repo add owner/repo --public`: strangers' code can then run on your machine, [inside a VM](docs/guide.md#public-repos).
+If your repos are public, GitHub's standard runners are [free for you](https://docs.github.com/en/actions/concepts/billing-and-usage); use those. `homerun` is not advised for public repos, and serves them only if you allow it with `homerun repo add owner/repo --public`: strangers' code can then run on your machine, [inside a VM](docs/guide.md#public-repos).
 
 ## Quick start
 

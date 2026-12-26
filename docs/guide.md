@@ -17,13 +17,15 @@ The program is free. You need a machine, and some time once: most of it is the b
 - A job can read the secrets that its workflow gets, as on GitHub.
 - A job uses your internet connection, from your home address, and can use all of its speed.
 - Whoever can push to the default branch can put something bad into that repo's cache. `homerun cache clear owner/repo` deletes it.
-- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), that is everybody.
+- Linux and Firecracker, which runs the VMs, can have bugs that let a job out. Serve only private repos whose writers you trust, and keep the machine updated. In a [public repo](#public-repos), that is everybody.
 - A new version of `homerun` that installs itself has your account on that machine, as with any program that updates itself. See [Updates](#updates).
 - The GitHub token stays on the machine, readable only by you. It can change the settings of the repos in it, because GitHub has no narrower permission for the runners of a repo. For an organization there is one, which `homerun` then asks for; that is not tested.
 
 [The network block](network-block.md) has the details.
 
 ## Public repos
+
+**Not advised:** `homerun` is new and has had no security review. Use it only for private repos whose writers you trust.
 
 Anyone can open a pull request against a public repo, so a stranger's code can run on your machine. It runs inside a VM, but the points above apply to it too, and GitHub [advises against](https://docs.github.com/en/actions/reference/security/secure-use#hardening-for-self-hosted-runners) self-hosted runners for public repos. GitHub's standard runners are free for them. The safest is a machine that serves no private repos and holds nothing else. [All the risks, and what `homerun` does about them](network-block.md#public-repos).
 
