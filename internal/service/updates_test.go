@@ -206,60 +206,64 @@ func TestAnImageWaitsForItsRunner(t *testing.T) {
 		"unfit":   {runner.ErrUnfit, "was not installed"},
 		"a job":   {runner.ErrNotNow, ""},
 	} {
-		u := updatable(t)
-		u.srv.Publish(release.Index{Image: u.srv.Image("2027.01.01", image.Contract, []byte("disk"))})
-		u.o.UpdateTiming.Retry = 30 * time.Millisecond
-		var tries atomic.Int64
-		var works atomic.Bool
-		b := getter{fake.New(), func(dir string) error {
-			tries.Add(1)
-			if !works.Load() {
-				return c.fail
-			}
-			img, err := image.Open(dir)
-			if err != nil {
-				return err
-			}
-			store := ghrunner.Open(ghrunner.Dir(u.p))
-			_ = os.MkdirAll(filepath.Dir(store.Making()), 0o700)
-			_ = os.WriteFile(store.Making(), []byte("disk"), 0o600)
-			disk, _ := image.Sum(store.Making())
-			made := ghrunner.Runner{Version: img.Runner.Version, Disk: disk}
-			_, err = store.Adopt(made, func(s *ghrunner.State) { s.Ahead, s.AheadFor = &made, img.Runner.SHA256 })
+		t.Run(name, func(t *testing.T) { waitsForItsRunner(t, c.fail, c.want) })
+	}
+}
+
+func waitsForItsRunner(t *testing.T, fail error, want string) {
+	u := updatable(t)
+	u.srv.Publish(release.Index{Image: u.srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	u.o.UpdateTiming.Retry = 30 * time.Millisecond
+	var tries atomic.Int64
+	var works atomic.Bool
+	b := getter{fake.New(), func(dir string) error {
+		tries.Add(1)
+		if !works.Load() {
+			return fail
+		}
+		img, err := image.Open(dir)
+		if err != nil {
 			return err
-		}}
-		ended, _ := u.run(b)
-		if c.fail == runner.ErrUnfit {
-			u.wait("given up", func(s update.State) bool { return s.Image == nil && strings.Contains(s.Last, c.want) })
-		} else {
-			until(t, u.p, "tried again and again", func(Status) bool { return tries.Load() > 3 })
-			if s, _ := update.Read(u.p); s.Image == nil || !strings.Contains(s.Problem, c.want) || c.want == "" && s.Problem != "" {
-				t.Errorf("%s: %+v", name, s)
-			}
 		}
-		select {
-		case <-ended:
-			t.Fatalf("%s: the service switched to an image without its runner", name)
-		case <-time.After(100 * time.Millisecond):
+		store := ghrunner.Open(ghrunner.Dir(u.p))
+		_ = os.MkdirAll(filepath.Dir(store.Making()), 0o700)
+		_ = os.WriteFile(store.Making(), []byte("disk"), 0o600)
+		disk, _ := image.Sum(store.Making())
+		made := ghrunner.Runner{Version: img.Runner.Version, Disk: disk}
+		_, err = store.Adopt(made, func(s *ghrunner.State) { s.Ahead, s.AheadFor = &made, img.Runner.SHA256 })
+		return err
+	}}
+	ended, _ := u.run(b)
+	if fail == runner.ErrUnfit {
+		u.wait("given up", func(s update.State) bool { return s.Image == nil && strings.Contains(s.Last, want) })
+	} else {
+		until(t, u.p, "tried again and again", func(Status) bool { return tries.Load() > 3 })
+		if s, _ := update.Read(u.p); s.Image == nil || !strings.Contains(s.Problem, want) || want == "" && s.Problem != "" {
+			t.Errorf("%+v", s)
 		}
-		until(t, u.p, "jobs go on", func(s Status) bool { return s.JobsOff == "" })
-		if _, err := image.Peek(image.Dir(u.p)); err == nil {
-			t.Errorf("%s: it is installed", name)
+	}
+	select {
+	case <-ended:
+		t.Fatalf("the service switched to an image without its runner")
+	case <-time.After(100 * time.Millisecond):
+	}
+	until(t, u.p, "jobs go on", func(s Status) bool { return s.JobsOff == "" })
+	if _, err := image.Peek(image.Dir(u.p)); err == nil {
+		t.Errorf("it is installed")
+	}
+	if n := len(u.srv.Requests); n != 2 { // the kernel and the root disk
+		t.Errorf("%d downloads", n)
+	}
+	if fail == runner.ErrUnfit {
+		if tries.Load() != 1 {
+			t.Errorf("tried %d times", tries.Load())
 		}
-		if n := len(u.srv.Requests); n != 2 { // the kernel and the root disk
-			t.Errorf("%s: %d downloads", name, n)
-		}
-		if c.fail == runner.ErrUnfit {
-			if tries.Load() != 1 {
-				t.Errorf("tried %d times", tries.Load())
-			}
-			continue
-		}
-		works.Store(true)
-		u.restarts(ended)
-		if img, err := image.Open(image.Dir(u.p)); err != nil || img.ImageVersion != "2027.01.01" || len(u.srv.Requests) != 2 {
-			t.Errorf("%s: %+v %v, %v", name, img, err, u.srv.Requests)
-		}
+		return
+	}
+	works.Store(true)
+	u.restarts(ended)
+	if img, err := image.Open(image.Dir(u.p)); err != nil || img.ImageVersion != "2027.01.01" || len(u.srv.Requests) != 2 {
+		t.Errorf("%+v %v, %v", img, err, u.srv.Requests)
 	}
 }
 
