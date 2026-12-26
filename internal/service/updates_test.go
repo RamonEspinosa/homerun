@@ -128,6 +128,47 @@ func TestServiceUpdatesItself(t *testing.T) {
 	u.has("v2")
 }
 
+// `homerun update` may download at the same time. That is no reason to wait for long.
+func TestTheServiceGoesOnAfterACommandWasBusy(t *testing.T) {
+	u := updatable(t)
+	var ended chan error
+	if err := update.Files(u.p, func() error {
+		ended, _ = u.run(fake.New())
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u.restarts(ended) // for the program, the image or both, whatever was here first
+	if s, _ := update.Read(u.p); s.Trial == nil {
+		t.Errorf("%+v", s)
+	}
+}
+
+// The same if the command begins between the download of the program and of the image.
+func TestTheServiceGetsTheImageAfterACommandWasBusy(t *testing.T) {
+	u := updatable(t)
+	if _, err := u.x.Look(t.Context(), false); err != nil {
+		t.Fatal(err)
+	}
+	if err := u.x.GetProgram(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	u.o.UpdateTiming.First = time.Hour
+	var ended chan error
+	if err := update.Files(u.p, func() error {
+		ended, _ = u.run(fake.New())
+		time.Sleep(300 * time.Millisecond)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	u.restarts(ended)
+	if s, _ := update.Read(u.p); s.Trial == nil || s.Trial.Image != "2027.01.01" {
+		t.Errorf("%+v", s.Trial)
+	}
+}
+
 // The new version's check finds that jobs reach the home network.
 func TestUpdateWithAHoleIsTakenBack(t *testing.T) {
 	u := updatable(t)

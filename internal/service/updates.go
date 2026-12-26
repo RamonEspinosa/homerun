@@ -54,10 +54,11 @@ type updates struct {
 	// prepareAt is the next try to get the runner for a newer image.
 	prepareAt time.Time
 
-	since  time.Time // when something began to wait for a quiet moment
-	held   bool      // new jobs are held back
-	quiet  time.Time // since when there is no job and new ones are held back
 	paused time.Time // no switch before this, after one failed
+
+	since time.Time // when something began to wait for a quiet moment
+	held  bool      // new jobs are held back
+	quiet time.Time // since when there is no job and new ones are held back
 }
 
 func newUpdates(u *update.Updater, t UpdateTiming, log *slog.Logger) *updates {
@@ -133,7 +134,7 @@ func (x *updates) step(ctx context.Context, s *service, gate error) (restart boo
 	program, img := x.Ready(st, false)
 	download := x.wantsRoom(st)
 	prepare := x.WantsRunner(st)
-	if !program && !img && !download && !prepare || !auto && !st.Now || now.Before(x.paused) {
+	if !program && !img && !download && !prepare || !auto && !st.Now || x.isPaused() {
 		x.since = time.Time{}
 		x.hold(s, false)
 		return false
@@ -161,7 +162,9 @@ func (x *updates) step(ctx context.Context, s *service, gate error) (restart boo
 	if err != nil {
 		if !errors.Is(err, update.ErrBusy) {
 			x.log.Error("could not switch to the new version", "error", err)
+			x.mu.Lock()
 			x.paused = now.Add(x.t.Retry)
+			x.mu.Unlock()
 		}
 		x.hold(s, false)
 		return false
@@ -222,6 +225,12 @@ func (x *updates) busy() bool {
 	return x.working
 }
 
+func (x *updates) isPaused() bool {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	return time.Now().Before(x.paused)
+}
+
 // background looks for updates and downloads them, one thing at a time.
 func (x *updates) background(ctx context.Context, st update.State, s *service, auto bool) {
 	x.mu.Lock()
@@ -230,8 +239,10 @@ func (x *updates) background(ctx context.Context, st update.State, s *service, a
 		return
 	}
 	var do func() error
+	looks := false
 	switch {
 	case auto && !time.Now().Before(x.next):
+		looks = true
 		x.next = time.Now().Add(x.t.Every + rand.N(x.t.Every/4+1)) // not all machines at once
 		do = func() error {
 			if _, err := x.Look(ctx, false); err != nil {
@@ -282,6 +293,13 @@ func (x *updates) background(ctx context.Context, st update.State, s *service, a
 		x.mu.Lock()
 		defer x.mu.Unlock()
 		x.working = false
+		if errors.Is(err, update.ErrBusy) { // `homerun update` does the same just now
+			x.paused = time.Now().Add(x.t.Quiet)
+			if looks {
+				x.next = time.Now().Add(12 * x.t.Quiet)
+			}
+			return
+		}
 		if err != nil && ctx.Err() == nil {
 			x.log.Warn("no update", "reason", err)
 			x.next = time.Now().Add(x.t.Retry)
