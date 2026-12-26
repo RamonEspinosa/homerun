@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"errors"
+	"io/fs"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +41,23 @@ func TestPingCommand(t *testing.T) {
 	run(true, "off", "")
 	if got, err := config.PingURL(m.paths); err != nil || !got.Empty() {
 		t.Errorf("still on: %v", err)
+	}
+}
+
+// Not with the command itself, which also looks at the system parts of this machine.
+func TestUninstallDeletesThePingURL(t *testing.T) {
+	m := configured(t, "o/r")
+	if out, err := m.run("https://ping.example/sample-id", "ping", "set", "--url-stdin"); err != nil {
+		t.Fatal(err, out)
+	}
+	if _, err := os.Stat(m.paths.PingFile()); err != nil {
+		t.Fatal(err)
+	}
+	if err := deleteSettings(m.paths); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.paths.ConfigDir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("something is left in the settings folder: %v", err)
 	}
 }
 

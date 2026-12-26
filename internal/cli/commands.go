@@ -615,23 +615,9 @@ Without the permission, you get links to cancel them yourself.`,
 			} else if len(notes) == 0 {
 				u.ok("GitHub", "no registrations left")
 			}
-			if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+			if err := deleteSettings(p); err != nil {
 				return err
 			}
-			_ = os.Remove(updateLogin(p).ConfigDir)
-			if err := config.SavePingURL(p, secret.Value{}); err != nil {
-				return err
-			}
-			if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return err
-			}
-			if err := service.Forget(p); err != nil {
-				return err
-			}
-			_ = os.Remove(p.ConfigDir) // only if nothing else is in it
 			u.ok("Settings", "removed")
 			if others {
 				return in.ForgetTools()
@@ -647,6 +633,29 @@ Without the permission, you get links to cancel them yourself.`,
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
 	cmd.Flags().BoolVar(&force, "force", false, "go on despite running jobs or an unreachable GitHub")
 	return cmd
+}
+
+// deleteSettings deletes what the commands and the service keep in their folders,
+// and the folders if nothing else is in them.
+func deleteSettings(p config.Paths) error {
+	if err := errors.Join(credential.Delete(p), credential.Delete(updateLogin(p)), update.Forget(p)); err != nil {
+		return err
+	}
+	_ = os.Remove(updateLogin(p).ConfigDir)
+	if err := config.SavePingURL(p, secret.Value{}); err != nil {
+		return err
+	}
+	if err := os.Remove(p.PublicFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := os.Remove(p.SettingsFile()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if err := service.Forget(p); err != nil {
+		return err
+	}
+	_ = os.Remove(p.ConfigDir) // only if nothing else is in it
+	return nil
 }
 
 func unregisterAll(ctx context.Context, p config.Paths) (notes []string, err error) {
