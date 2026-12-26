@@ -287,3 +287,38 @@ default            link#22            UCSIg           bridge100      !
 		t.Errorf("routers: %v", got)
 	}
 }
+
+// The lines are made up, in the format of macOS's netstat -rn -f inet: a home
+// network with public addresses, and two VPNs.
+func TestMacNetworks(t *testing.T) {
+	const head = "Routing tables\n\nInternet:\nDestination        Gateway            Flags               Netif Expire\n"
+	const table = head + `default            192.0.2.1          UGScg                 en0
+default            link#22            UCSIg           bridge100      !
+10.8/16            10.8.0.1           UGSc                utun4
+44                 link#18            UCS                 utun5
+45.7.8/22          10.8.0.1           UGSc                utun4
+45.9.1.7           10.8.0.1           UGHS                utun4
+127                127.0.0.1          UCS                   lo0
+127.0.0.1          127.0.0.1          UH                    lo0
+169.254            link#6             UCS                   en0      !
+192.0.2            link#6             UCS                   en0      !
+192.0.2.1/32       link#6             UCS                   en0      !
+192.0.2.1          2:0:0:0:0:1        UHLWIir               en0   1182
+203.0.113.9        192.0.2.1          UGHWI                 en0
+224.0.0/4          link#6             UmCS                  en0      !
+255.255.255.255/32 link#6             UCS                   en0      !
+`
+	got, err := MacNetworks(table)
+	if want := "[10.8.0.0/16 44.0.0.0/8 45.7.8.0/22 45.9.1.7/32 127.0.0.0/8 127.0.0.1/32 169.254.0.0/16 192.0.2.0/24 192.0.2.1/32 224.0.0.0/4 255.255.255.255/32]"; err != nil || fmt.Sprint(got) != want {
+		t.Errorf("%v %v\nnot %s", got, err, want)
+	}
+	if got, err := MacNetworks(head + "0/1 10.8.0.1 UGSc utun4\n128.0/1 10.8.0.1 UGSc utun4\n"); err != nil || fmt.Sprint(got) != "[0.0.0.0/1 128.0.0.0/1]" {
+		t.Errorf("a VPN that takes everything: %v %v", got, err)
+	}
+	for _, bad := range []string{"", "nonsense", head, head + "default 192.0.2.1 UGScg en0\n", table + "45.7/x link#1 UCS en0\n",
+		table + "45.7/40 link#1 UCS en0\n", table + "45.300 link#1 UCS en0\n", table + "1.2.3.4.5 link#1 UCS en0\n", table + "45.7\n", table + "example link#1 UCS en0\n"} {
+		if got, err := MacNetworks(bad); err == nil {
+			t.Errorf("%.40q gave %v", strings.TrimPrefix(bad, table), got)
+		}
+	}
+}

@@ -44,6 +44,7 @@ type Options struct {
 	Rights func(softnet string) error
 	Check  func(context.Context) (*proof.Check, error)
 	Public func(context.Context) (netip.Addr, error)
+	Routes func(context.Context) (string, error) // as netstat prints them
 	Room   func(dir, what string, needMB, keepMB int) (int, error)
 	Times  Times
 }
@@ -99,6 +100,9 @@ func New(o Options) *Backend {
 	}
 	if o.Public == nil {
 		o.Public = proof.PublicAddress
+	}
+	if o.Routes == nil {
+		o.Routes = proof.RouteTable
 	}
 	if o.Room == nil {
 		o.Room = disk.Room
@@ -423,6 +427,18 @@ func (b *Backend) own(ctx context.Context) ([]netip.Addr, error) {
 		return nil, err
 	}
 	return append(host, public), nil
+}
+
+// networks returns what this Mac has a route to now.
+func (b *Backend) networks(ctx context.Context) ([]netip.Prefix, error) {
+	table, err := b.o.Routes(ctx)
+	if err == nil {
+		var out []netip.Prefix
+		if out, err = proof.MacNetworks(table); err == nil {
+			return out, nil
+		}
+	}
+	return nil, fmt.Errorf("no VM can start: its network block must include the networks of this Mac: %w", err)
 }
 
 func (b *Backend) running(k Kind) int {

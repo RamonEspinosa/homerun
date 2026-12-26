@@ -380,6 +380,58 @@ func macRouters(table string) (out []netip.Addr) {
 
 // routers returns the gateways in Linux's route table, whose addresses are
 // hexadecimal in the CPU's order. All supported CPUs are little-endian.
+// MacNetworks returns the networks in what netstat prints on a Mac, other than the
+// default route. A line that it does not understand is an error.
+//
+// netstat shortens destinations: "10.8/16" is 10.8.0.0/16. Without a length, the
+// number of parts tells it: "192.0.2" is 192.0.2.0/24, and four are one address.
+func MacNetworks(table string) (out []netip.Prefix, err error) {
+	inside := false
+	for line := range strings.Lines(table) {
+		f := strings.Fields(line)
+		if !inside {
+			inside = len(f) > 2 && f[0] == "Destination" && f[2] == "Flags"
+			continue
+		}
+		if len(f) == 0 || f[0] == "default" {
+			continue
+		}
+		bad := fmt.Errorf("the route %.100q cannot be read", strings.TrimSpace(line))
+		if len(f) < 4 {
+			return nil, bad
+		}
+		if strings.Contains(f[2], "W") {
+			continue // one address, noted when it was used; the route it came from has a line of its own
+		}
+		address, length, given := strings.Cut(f[0], "/")
+		parts := strings.Count(address, ".") + 1
+		if parts > 4 {
+			return nil, bad
+		}
+		bits := 8 * parts
+		if given {
+			if bits, err = strconv.Atoi(length); err != nil {
+				return nil, bad
+			}
+		}
+		a, err := netip.ParseAddr(address + strings.Repeat(".0", 4-parts))
+		if err != nil {
+			return nil, bad
+		}
+		p, err := a.Prefix(bits)
+		if err != nil {
+			return nil, bad
+		}
+		if p.Bits() > 0 && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	if len(out) == 0 { // every Mac has one to itself
+		return nil, errors.New("the list of routes is empty")
+	}
+	return out, nil
+}
+
 func routers(table string) (out []netip.Addr) {
 	for _, line := range strings.Split(table, "\n") {
 		f := strings.Fields(line)
