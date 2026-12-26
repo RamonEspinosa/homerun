@@ -1,59 +1,35 @@
 {
   "format": 1,
-  "number": 1,
-  "expires": 1803407948,
+  "number": 2,
+  "expires": 1803450932,
   "program": {
-    "version": "v0.1.0",
-    "tag": "v0.1.0",
-    "commit": "92c46a3015b3d8c551f7909f6cc6667733f20a6d",
-    "time": 1798223860,
+    "version": "v0.2.0",
+    "tag": "v0.2.0",
+    "commit": "28c69162f094fd6cb8ae10d334c5b2e7819e2389",
+    "time": 1798266683,
     "files": {
       "linux-arm64": {
         "homerun": {
           "asset": "homerun-linux-arm64",
-          "size": 15757481,
-          "sha256": "3db86f2ff069a0c30ebb9538330963c291814ac28b6dc70ed116745de69facad"
+          "size": 16044839,
+          "sha256": "878fdd8eb9c755f79049f9236cdb1735970e0cfec22c6462a3dfb310c9c150c5"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-arm64",
-          "size": 5357451,
-          "sha256": "231a698ecb90bb7580f8ef794ff2468a360ba6d76b1a1dc760adf141e0d32443"
+          "size": 5358241,
+          "sha256": "7411d7a0f6354cd098297c56be802ca92c8dd49c6b10efb0ac5cdd1b0aeb2def"
         }
       },
       "linux-amd64": {
         "homerun": {
           "asset": "homerun-linux-amd64",
-          "size": 17007782,
-          "sha256": "b3a8f64e8040facffe906e4d171067bbda00933a7da121ff4a5b1a5995820fbf"
+          "size": 17380508,
+          "sha256": "3077b00023cfa016a2c0278e0c07e9806d11a48cfa1ff238be4e919ece26c92f"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-amd64",
-          "size": 5675268,
-          "sha256": "9edef45c3a1aebfc6244f5e226dd2b7f25d94deb273f447579a669db4883d227"
-        }
-      }
-    }
-  },
-  "image": {
-    "version": "2026.12.24.1",
-    "tag": "image-2026.12.24.1",
-    "manifests": {
-      "x86_64": {
-        "contract": 1,
-        "arch": "x86_64",
-        "image_version": "2026.12.24.1",
-        "kernel_version": "6.18.71",
-        "runner_version": "2.339.1",
-        "boot_args": "i8042.noaux i8042.nomux i8042.dumbkbd console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init",
-        "files": {
-          "vmlinux": {
-            "size": 27441280,
-            "sha256": "06a5fa90384935a9075004c384a32c5f6d3bc3bd7d5b15ef46f171714b14fe5c"
-          },
-          "rootfs.img": {
-            "size": 470302720,
-            "sha256": "4be6f285cdc5181877439198815d342afdb154a040a3c3d79b503ae9fc01919b"
-          }
+          "size": 5676002,
+          "sha256": "9e7728da60e29ae85a6bbb66b0cc479badfaece97a52d9c5849f103f19ae7c94"
         }
       }
     }
