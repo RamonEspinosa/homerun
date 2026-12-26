@@ -107,13 +107,13 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 | Your job uses | Here |
 |---|---|
-| `services:`, `docker build`, Compose | Works; as a service, only Redis was tried. Images from Docker Hub count towards [its limit](https://docs.docker.com/docker-hub/usage/pulls/) for your own internet address, see [Problems](#if-something-is-wrong) |
+| `services:`, `docker build`, Compose | Works; as a service, Redis, Postgres and MySQL were tried. Images from Docker Hub count towards [its limit](https://docs.docker.com/docker-hub/usage/pulls/) for your own internet address, see [Problems](#if-something-is-wrong) |
 | Node, Python, Go, Java | Keep your `setup-*` steps. The `cache:` option was tried with `setup-node` and `setup-go`. Node 24 and Python 3 are there without them. Jobs run on Ubuntu 26.04, for which `setup-python` has only newer releases: ask for `3.13`, not for an old `3.13.2` |
-| Browser tests with Playwright | Chromium works after `npx playwright install --with-deps chromium`; no browser is preinstalled. The browser stays for the next run, but `--with-deps` installs its system packages again every time. Firefox and WebKit are not tested |
+| Browser tests with Playwright | Chromium, Firefox and WebKit work after `npx playwright install --with-deps chromium`, or `firefox` or `webkit`; no browser is preinstalled. The browser stays for the next run, but `--with-deps` installs its system packages again every time |
 | Jobs with `container:` | Works, also with `services:` |
 | Artifacts between jobs, a matrix | Works |
-| `setup-buildx-action`, `build-push-action` | Building works, also for two platforms. Add `driver: docker` under the `with:` of `setup-buildx-action`, or no layers stay for the next run. Pushing to a registry is not tested |
-| Reusable workflows | Works from the same repo. From another repo is not tested |
+| `setup-buildx-action`, `build-push-action` | Building works, also for two platforms. Add `driver: docker` under the `with:` of `setup-buildx-action`, or no layers stay for the next run. Pushing to GitHub's registry works, after `docker/login-action` and with `packages: write` under the job's `permissions:`. Other registries are not tested |
+| Reusable workflows | Works, from the same repo and from a public one, if you can tell it which runner to use. From another private repo is not tested |
 | Android builds and unit tests | Intel and AMD (x86) machines only, with more memory: [android.md](android.md) |
 | Other tools, such as cloud programs | Install them in a step. There are far fewer than on GitHub: git, gcc, `gh`, `jq`, `yq`, Docker and the usual basics |
 | Images for the other processor | Works through emulation, but slowly |
@@ -121,7 +121,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 | Deploying to a device in your home network | Does not work: jobs cannot reach it |
 | Windows, macOS | Leave the job on GitHub's runners |
 
-The rows with `container:`, Playwright, `setup-*`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job. They were not tried on ARM machines or with the default job size.
+The rows with `container:`, Playwright, `setup-node`, `setup-python`, `setup-go`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job and with the default size of 2 CPUs and 3 GB. Postgres, MySQL, Firefox, WebKit, the push to a registry and the workflow from another repo were tried there with the default size only. All of them passed, so none needs more than the default, but these were small tests: a large project may need [more](#more-or-bigger-jobs). `setup-java` was tried only for [Android](android.md), with 4 CPUs and 8 GB. None of these rows were tried on ARM machines. To try them on yours, use [test/compat/compat.yml](../test/compat/compat.yml).
 
 **On ARM machines**, programs that exist only for x86 do not run directly. `ubuntu-latest` has an x86 processor.
 

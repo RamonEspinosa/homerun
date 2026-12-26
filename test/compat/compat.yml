@@ -1,0 +1,279 @@
+# Tries the kinds of jobs that projects commonly have, one after the other. The
+# results are in docs/guide.md, under "What works". To run it again:
+#
+# 1. In a private repo that your machine serves, make a branch whose name starts
+#    with homerun-compat/ and put a copy of this repo's files on it.
+# 2. Copy compat.yml and compat-called.yml to .github/workflows/, and package.json
+#    and package-lock.json to the top folder, for the job `other-repo`.
+# 3. For an ARM machine, or for a size of its own, replace ci-linux-x64 in both
+#    workflows with that label. No GitHub runner has such a label, so a job waits
+#    if no machine of yours takes it, and costs nothing.
+# 4. Push the branch.
+#
+# The job `registry` pushes a small private image to GitHub's registry, for a repo
+# of a person and not of an organization, and deletes it at the end.
+name: Compatibility
+on:
+  push:
+    branches: ["homerun-compat/**"]
+permissions:
+  contents: read
+concurrency:
+  group: homerun-compat-ci-linux-x64
+jobs:
+  # Each job waits for the one before, also if that one failed, so that only one
+  # runs at a time.
+  container:
+    runs-on: ci-linux-x64
+    timeout-minutes: 15
+    container: node:24.24.0-bookworm-slim
+    services:
+      redis:
+        image: redis:8.12.2-alpine
+        options: --health-cmd "redis-cli ping" --health-interval 2s --health-timeout 2s --health-retries 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: In the container, with the repo and the service
+        run: |
+          grep bookworm /etc/os-release
+          test -f go.mod
+          node -e '
+            const s = require("net").connect(6379, "redis", () => s.write("PING\r\n"));
+            s.setTimeout(5000, () => process.exit(1));
+            s.on("error", e => { console.error(e); process.exit(1); });
+            s.on("data", d => { console.log(String(d)); process.exit(String(d).startsWith("+PONG") ? 0 : 1); });'
+
+  databases:
+    needs: container
+    if: ${{ !cancelled() }}
+    runs-on: ci-linux-x64
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18.7-alpine
+        env:
+          POSTGRES_PASSWORD: only-for-this-test
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 5s --health-timeout 5s --health-retries 24
+      mysql:
+        image: mysql:8.4.13
+        env:
+          MYSQL_ROOT_PASSWORD: only-for-this-test
+        ports: ["3306:3306"]
+        options: --health-cmd "mysqladmin ping -h 127.0.0.1 -ponly-for-this-test" --health-interval 5s --health-timeout 5s --health-retries 24
+    steps:
+      - name: Machine
+        run: echo "$(uname -m), $(nproc) CPUs, $(free -m | awk 'NR==2 {print $2}') MB memory"
+      - name: Postgres
+        run: |
+          docker run --rm --network host -e PGPASSWORD=only-for-this-test postgres:18.7-alpine \
+            psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -At \
+            -c 'create table t (n int)' -c 'insert into t values (41), (1)' -c 'select sum(n) from t' | tee out
+          grep -x 42 out
+      - name: MySQL
+        run: |
+          docker run --rm --network host -e MYSQL_PWD=only-for-this-test mysql:8.4.13 \
+            mysql -h 127.0.0.1 -u root -N \
+            -e 'create database d; use d; create table t (n int); insert into t values (41), (1); select sum(n) from t' | tee out
+          grep -x 42 out
+
+  playwright:
+    needs: databases
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        browser: [chromium, firefox, webkit]
+    runs-on: ci-linux-x64
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: internal/livetest/compat
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npx playwright test --browser=${{ matrix.browser }}
+
+  setup-actions:
+    needs: playwright
+    if: ${{ !cancelled() }}
+    runs-on: ci-linux-x64
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        if: success() || failure()
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: internal/livetest/compat/package-lock.json
+      - name: Node
+        if: success() || failure()
+        working-directory: internal/livetest/compat
+        run: |
+          node --version | grep '^v22\.'
+          npm ci --no-audit --no-fund
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        if: success() || failure()
+        with:
+          python-version: "3.13"
+      - name: Python
+        if: success() || failure()
+        run: |
+          python --version | grep '^Python 3\.13\.'
+          python -m pip install --disable-pip-version-check requests==2.34.2
+          python -c 'import requests, ssl, sqlite3'
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        if: success() || failure()
+        with:
+          go-version-file: go.mod
+      - name: Go
+        if: success() || failure()
+        run: go vet ./internal/config
+
+  upload:
+    needs: setup-actions
+    if: ${{ !cancelled() }}
+    runs-on: ci-linux-x64
+    timeout-minutes: 5
+    steps:
+      - run: echo "from run ${{ github.run_id }}" > made.txt
+      - uses: actions/upload-artifact@330a01c490aca151604b8cf639adc76d48f6c5d4 # v5.0.0
+        with:
+          name: made
+          path: made.txt
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+  download:
+    needs: upload
+    if: ${{ !cancelled() }}
+    runs-on: ci-linux-x64
+    timeout-minutes: 5
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: made
+      - run: grep -x "from run ${{ github.run_id }}" made.txt
+
+  matrix:
+    needs: download
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        part: [1, 2, 3]
+    runs-on: ci-linux-x64
+    timeout-minutes: 5
+    steps:
+      - run: echo "part ${{ matrix.part }} of ${{ strategy.job-total }}"
+
+  reusable:
+    needs: matrix
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/compat-called.yml
+    with:
+      word: hello
+
+  # GitHub's own workflow for its actions. It runs the scripts of package.json.
+  other-repo:
+    needs: reusable
+    if: ${{ !cancelled() }}
+    uses: actions/reusable-workflows/.github/workflows/basic-validation.yml@cf4f5efca0ad5fd0cb75ee9c09595724e4c006de # main, 2026-12-14
+    with:
+      operating-systems: '["ci-linux-x64"]'
+      enable-audit: false
+
+  # docker-container is what setup-buildx-action takes by itself.
+  buildx:
+    needs: other-repo
+    if: ${{ !cancelled() }}
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        driver: [docker-container, docker]
+    runs-on: ci-linux-x64
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver: ${{ matrix.driver }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        with:
+          context: internal/livetest/compat/image
+          build-args: RUN=${{ github.run_id }}
+          push: false
+          load: true
+          tags: compat
+      - run: docker run --rm compat | grep -x "built in run ${{ github.run_id }}"
+      - name: Two platforms, provenance and a cache export
+        working-directory: internal/livetest/compat/image
+        run: |
+          docker buildx build --platform linux/amd64,linux/arm64 --target small --provenance=true \
+            --cache-to "type=local,dest=$RUNNER_TEMP/exported" .
+          test -s "$RUNNER_TEMP/exported/index.json"
+
+  registry:
+    needs: buildx
+    if: ${{ !cancelled() }}
+    runs-on: ci-linux-x64
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: A package of this run only, because it is deleted at the end
+        id: new
+        run: |
+          name=homerun-compat-${{ github.run_id }}-${{ github.run_attempt }}
+          package=users/${{ github.repository_owner }}/packages/container/$name
+          if gh api "$package" > out 2>&1; then echo "::error::$name exists already"; exit 1; fi
+          grep 'HTTP 404' out
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/$name" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
+        with:
+          driver: docker
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
+        id: push
+        with:
+          context: internal/livetest/compat/image
+          build-args: RUN=${{ github.run_id }}
+          push: true
+          tags: ${{ steps.new.outputs.image }}:${{ github.run_id }}
+      - name: The package is private
+        run: test "$(gh api "${{ steps.new.outputs.package }}" --jq .visibility)" = private
+      - name: Pull it back from the registry and run it
+        run: |
+          image=${{ steps.new.outputs.image }}@${{ steps.push.outputs.digest }}
+          docker image rm --force "${{ steps.new.outputs.image }}:${{ github.run_id }}"
+          docker pull "$image"
+          docker run --rm "$image" | grep -x "built in run ${{ github.run_id }}"
+      - name: Delete the package
+        if: always() && steps.new.outcome == 'success' && steps.push.outcome != 'skipped'
+        run: |
+          gh api "${{ steps.new.outputs.package }}/versions" --jq '.[] | [.id, .created_at, (.metadata.container.tags | join(","))] | @tsv' || true
+          gh api --method DELETE "${{ steps.new.outputs.package }}"

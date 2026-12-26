@@ -1,0 +1,11 @@
+{
+  "name": "homerun-compat",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "format-check": "node --check internal/livetest/compat/page.spec.js",
+    "lint": "node --check internal/livetest/compat/playwright.config.js",
+    "build": "node -p \"'built on ' + process.arch\"",
+    "test": "node -e \"require('assert')(require('fs').existsSync('internal/livetest/compat/index.html'))\""
+  }
+}
