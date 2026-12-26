@@ -1,35 +1,63 @@
 {
   "format": 1,
-  "number": 2,
-  "expires": 1803450932,
+  "number": 3,
+  "expires": 1803505971,
   "program": {
-    "version": "v0.2.0",
-    "tag": "v0.2.0",
-    "commit": "28c69162f094fd6cb8ae10d334c5b2e7819e2389",
-    "time": 1798266683,
+    "version": "v0.3.0",
+    "tag": "v0.3.0",
+    "commit": "5ff33ddbadda64b2c2ce76ab1321a026b3aeb377",
+    "time": 1798318823,
     "files": {
       "linux-arm64": {
         "homerun": {
           "asset": "homerun-linux-arm64",
-          "size": 16044839,
-          "sha256": "878fdd8eb9c755f79049f9236cdb1735970e0cfec22c6462a3dfb310c9c150c5"
+          "size": 16153978,
+          "sha256": "4c1bd9d96a2e4afb13fab1899196eb5c1041722f654a4988db790eeb42d228ca"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-arm64",
-          "size": 5358241,
-          "sha256": "7411d7a0f6354cd098297c56be802ca92c8dd49c6b10efb0ac5cdd1b0aeb2def"
+          "size": 5453457,
+          "sha256": "4f0a94514e338e71439d4829c1699d4e5fc22a53ecfc61ead0749e22cbd6878a"
         }
       },
       "linux-amd64": {
         "homerun": {
           "asset": "homerun-linux-amd64",
-          "size": 17380508,
-          "sha256": "3077b00023cfa016a2c0278e0c07e9806d11a48cfa1ff238be4e919ece26c92f"
+          "size": 17527679,
+          "sha256": "4073a3f5a507ef880b10b48653ffdcf85f8280bb9a7a841df207d9864eb56d25"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-amd64",
-          "size": 5676002,
-          "sha256": "9e7728da60e29ae85a6bbb66b0cc479badfaece97a52d9c5849f103f19ae7c94"
+          "size": 5761058,
+          "sha256": "62a2b53320b2da67c93527c0feda04873de29d2552409cdbf0d148a1535a45c4"
+        }
+      }
+    }
+  },
+  "image": {
+    "version": "2026.12.26.2",
+    "tag": "image-2026.12.26.2",
+    "manifests": {
+      "x86_64": {
+        "contract": 2,
+        "arch": "x86_64",
+        "image_version": "2026.12.26.2",
+        "kernel_version": "6.18.71",
+        "boot_args": "i8042.noaux i8042.nomux i8042.dumbkbd console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init",
+        "files": {
+          "vmlinux": {
+            "size": 27452912,
+            "sha256": "8318e15aaf9866cd62b4b93986f5f92bd3362608876203ee475818d4d965b982"
+          },
+          "rootfs.img": {
+            "size": 403898368,
+            "sha256": "8bfaf736f267a53758be7bd953805f32d775ae656a6be599ceff8d5ff9bfe7f4"
+          }
+        },
+        "runner": {
+          "version": "2.339.1",
+          "size": 142750439,
+          "sha256": "54f810059f43463d2caf9d57fec2fc04fab8f57fd207c6d77be57ff7f07ba11f"
         }
       }
     }
