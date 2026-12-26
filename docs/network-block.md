@@ -90,6 +90,7 @@ With firewalld, or a VPN that takes all traffic, VMs may get no internet. The ch
 - If another program removes the machine's rules while a VM runs, up to about 2 seconds pass before they are back. Meanwhile a machine that did not forward packets before can forward some for its neighbours, and a job is kept only from the addresses that were known when its VM started.
 - Root helpers from v0.2.0 and before do not look for removed rules, know fewer addresses in the second set, and leave forwarding on. `homerun status` says so, and `homerun setup` replaces them. If VMs run meanwhile, or if the machine has a network bridge, forwarding can stay on until the next restart of the machine.
 - A process that escapes from the VM into the jail has no network and no other files, but can still attack the kernel of the machine, and fill the disk down to 1 GB.
+- That includes `io_uring`, a part of the kernel with many past flaws. Where the kernel offers it, Firecracker uses it for the VM's disks (its `Async` engine), because otherwise a slow disk also stops the VM's network. Firecracker 1.19 calls that engine a developer preview, not yet for production. To do without, turn `io_uring` off for the whole machine: `sudo sysctl kernel.io_uring_disabled=2` (Linux 6.6 or later; put it in `/etc/sysctl.d` to keep it). New VMs then use the `Sync` engine, and a job that writes a lot to a slow disk can lose its network meanwhile. For a machine that serves public repos, that is worth considering.
 
 ## Public repos
 
