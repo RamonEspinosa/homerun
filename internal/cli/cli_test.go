@@ -16,6 +16,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/credential"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
+	"github.com/RamonEspinosa/homerun/internal/secret"
 )
 
 const good = "sample-good-credential"
@@ -341,4 +342,14 @@ func TestBootServiceFile(t *testing.T) {
 	}
 	m.want(out, "/home/me/bin/x")
 	m.want(out, app.Name)
+}
+
+func TestUninstallNamesWhatStillWorks(t *testing.T) {
+	token := stillWorks(credential.Credential{Token: secret.New("sample-one")})
+	if !strings.Contains(token, "token still works") || !strings.Contains(token, "https://github.com/settings/personal-access-tokens") || strings.Contains(token, "sample") {
+		t.Error(token)
+	}
+	if app := stillWorks(credential.Credential{ClientID: "sample-id"}); !strings.Contains(app, "https://github.com/settings/apps") {
+		t.Error(app)
+	}
 }

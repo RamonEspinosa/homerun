@@ -647,24 +647,34 @@ Without the permission, you get links to cancel them yourself.`,
 			} else if len(notes) == 0 {
 				u.ok("GitHub", "no registrations left")
 			}
+			c, credErr := credential.Load(p)
 			if err := deleteSettings(p); err != nil {
 				return err
 			}
 			u.ok("Settings", "removed")
 			if others {
-				return in.ForgetTools()
+				err = in.ForgetTools()
+			} else if err = in.Forget(); err == nil {
+				u.ok("Program", "removed %s", in.Binary)
 			}
-			if err := in.Forget(); err != nil {
-				return err
+			if credErr == nil { // also after an error: the next try does not find it
+				u.say("%s", stillWorks(c))
 			}
-			u.ok("Program", "removed %s", in.Binary)
-			return nil
+			return err
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "show every change to the system, and change nothing")
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "do not ask")
 	cmd.Flags().BoolVar(&force, "force", false, "go on despite running jobs or an unreachable GitHub")
 	return cmd
+}
+
+// stillWorks says what an uninstall cannot take back.
+func stillWorks(c credential.Credential) string {
+	if c.IsApp() {
+		return "The GitHub App and its key still work. If nothing else uses them, delete the app: https://github.com/settings/apps, or in the settings of the organization that owns it"
+	}
+	return "The token still works at GitHub. If nothing else uses it, delete it: https://github.com/settings/personal-access-tokens (a classic one: https://github.com/settings/tokens)"
 }
 
 // deleteSettings deletes what the commands and the service keep in their folders,

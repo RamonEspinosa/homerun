@@ -321,7 +321,7 @@ On Ubuntu, the `sysctl` line of [step 3](../README.md#quick-start) comes first. 
 First delete `CI_RUNNER` in every repo, or their jobs wait for a machine that is gone. Then run `homerun uninstall`. While jobs run it refuses; `--force` ends them. Delete by hand what it leaves:
 
 - `~/.cache/homerun-build`.
-- The token on GitHub, under **Settings > Developer settings > Personal access tokens**.
+- The token on GitHub, under **Settings > Developer settings > Personal access tokens**. It works until you do; the uninstall ends with a link.
 - The folder you cloned. **Look first:** it may hold work of your own.
 - What `./install` may have added: `mise` in `~/.local/bin`, the Go that it downloaded, a `PATH` line in your shell's profile, and the folders `~/go`, `~/.cache/go-build`, `~/.cache/mise`, `~/.local/share/mise` and `~/.local/state/mise`. If you use Go or mise for anything else, keep them.
 
