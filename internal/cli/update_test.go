@@ -250,6 +250,20 @@ func TestSetupKeepsAnImageThatWorks(t *testing.T) {
 	m.serve(0)
 	out, _ = m.run("", "status")
 	m.want(out, "2027.02.01 waits for GitHub's runner")
+
+	// With updates off, the service gets it only if a person asked for it.
+	if out, err := m.run("", "config", "updates", "off"); err != nil {
+		t.Fatal(out)
+	}
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 waits for GitHub's runner")
+	s, _ := update.Read(m.paths)
+	s.Now = false
+	if err := config.WriteJSON(filepath.Join(m.paths.StateDir, "update.json"), s); err != nil {
+		t.Fatal(err)
+	}
+	out, _ = m.run("", "status")
+	m.want(out, "2027.02.01 is available; `homerun update` installs it")
 }
 
 func TestOwnBuildIsUsedUnlessItIsOlder(t *testing.T) {

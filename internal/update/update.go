@@ -390,12 +390,19 @@ func (u *Updater) GetRunner(get func(dir string) (giveUp bool, err error)) error
 		if !giveUp {
 			return err
 		}
-		return errors.Join(err, change(u.Paths, func(s *State) {
-			if s.Image != nil {
-				s.Last, s.At = "VM image "+s.Image.Version+" was not installed: "+err.Error(), time.Now()
-				s.Refused[key("image", s.Image.Version)], s.Image, s.Now = err.Error(), nil, false
+		// A look may have found another version meanwhile, which is not to blame.
+		tried, other := s.Image.Version, false
+		failed := change(u.Paths, func(s *State) {
+			s.Last, s.At = "VM image "+tried+" was not installed: "+err.Error(), time.Now()
+			s.Refused[key("image", tried)] = err.Error()
+			if other = s.Image != nil && s.Image.Version != tried; !other {
+				s.Image, s.Now = nil, false
 			}
-		}), os.RemoveAll(u.next("image")))
+		})
+		if failed == nil && !other {
+			failed = os.RemoveAll(u.next("image"))
+		}
+		return errors.Join(err, failed)
 	}))
 }
 

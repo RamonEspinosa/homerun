@@ -279,7 +279,7 @@ func (b fetching) Prepare(context.Context) error {
 		return nil
 	}
 	b.busy.Store(true)
-	return errors.New("it is being downloaded")
+	return runner.ErrPreparing
 }
 
 // The rest of the service goes on during a download, and jobs begin right after it.
@@ -300,6 +300,33 @@ func TestTheServiceGoesOnWhileItGetsTheRunner(t *testing.T) {
 	b.here.Store(true)
 	b.busy.Store(false)
 	until(t, u.p, "jobs can run", func(s Status) bool { return s.JobsOff == "" && s.Problem == "" })
+}
+
+// brief is a backend whose download ends before the service looks again.
+type brief struct {
+	*fake.Backend
+	asked *atomic.Int64
+}
+
+func (b brief) Preparing() bool { return false }
+func (b brief) Prepare(context.Context) error {
+	if b.asked.Add(1) == 1 {
+		return runner.ErrPreparing
+	}
+	return errors.New("429 Too Many Requests")
+}
+
+func TestADownloadThatEndsAtOnceIsNoticed(t *testing.T) {
+	u := updatable(t)
+	u.srv.Publish(release.Index{})
+	u.o.GateWait = time.Hour
+	b := brief{fake.New(), new(atomic.Int64)}
+	_, _ = u.run(b)
+	until(t, u.p, "it says why", func(s Status) bool { return strings.Contains(s.JobsOff, "429") })
+	time.Sleep(100 * time.Millisecond)
+	if n := b.asked.Load(); n != 2 {
+		t.Errorf("asked %d times, though it has to wait now", n)
+	}
 }
 
 // Without internet, the new version cannot show anything, and is not to blame.

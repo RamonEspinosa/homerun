@@ -148,6 +148,9 @@ type ImagePreparer interface {
 	PrepareImage(ctx context.Context, dir string, patient bool) error
 }
 
+// ErrPreparing is the answer of Prepare while a backend of the service is still at it.
+var ErrPreparing = errors.New("it is being downloaded and tried in a VM")
+
 // ErrNotNow means that nothing was tried, or that a job came. ErrUnfit means that the
 // same would fail again, whenever it is tried.
 var (

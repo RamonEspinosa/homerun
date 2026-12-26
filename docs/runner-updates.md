@@ -45,8 +45,8 @@ An image that you build has a runner inside, and jobs start with that one. **The
 
 | What can go wrong | What happens |
 |---|---|
-| No internet, a download that stalls for a minute, or GitHub refuses it for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then |
-| The file has another checksum, its programs do not start, or something else fails after the download | The same, but it tries again every hour. A good file is kept until then, and not downloaded again |
+| No internet, a download that stalls for a minute, or GitHub refuses it for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then. The download goes on where it ended, so a slow line gets it in several tries |
+| The file has another checksum, its programs do not start, or something else fails after the download | The same, but it tries again every hour. A file with the right checksum is kept until then, and not downloaded again |
 | Not enough memory or disk for the VM | The same, every 5 minutes. Nothing is downloaded |
 | GitHub does not have that version any more | The newest one is used, with the checksum that GitHub names and once it is 3 days old, as for every newer runner |
 | The disk with the only runner is damaged, or GitHub withdraws a newer one | Jobs wait until the one that the image names is here again, usually some minutes |

@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -172,6 +174,140 @@ func TestOnlyACheckedArchiveOfGitHubIsTaken(t *testing.T) {
 	r.URL = srv.URL + "/plain"
 	if err := r.Fetch(context.Background(), to); err == nil || !strings.Contains(err.Error(), "redirect") {
 		t.Error("it left TLS:", err)
+	}
+}
+
+// A slow line gets the archive in several tries, each from where the last one ended.
+func TestADownloadGoesOnWhereItEnded(t *testing.T) {
+	content := strings.Repeat("0123456789", 300)
+	pin := func(version, text string) Release {
+		return Release{Version: version, Size: int64(len(text)), SHA256: fmt.Sprintf("%x", sha256.Sum256([]byte(text)))}
+	}
+	var ranges []string
+	var cut int          // the answer ends after so many bytes, 0 for none
+	var ignore, odd bool // the range is ignored, or answered with another one
+	var status int       // instead of an answer
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		ranges = append(ranges, q.Header.Get("Range"))
+		if status != 0 {
+			http.Error(w, "", status)
+			status = 0
+			return
+		}
+		if ignore {
+			q.Header.Del("Range")
+		}
+		at := 0
+		if _, err := fmt.Sscanf(q.Header.Get("Range"), "bytes=%d-", &at); err == nil {
+			said := at
+			if odd {
+				said, at = 0, 0
+			}
+			w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", said, len(content)-1, len(content)))
+			w.Header().Set("Content-Length", fmt.Sprint(len(content)-at))
+			w.WriteHeader(http.StatusPartialContent)
+		} else {
+			w.Header().Set("Content-Length", fmt.Sprint(len(content)))
+		}
+		if cut > 0 && at+cut < len(content) {
+			fmt.Fprint(w, content[at:at+cut])
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		}
+		fmt.Fprint(w, content[at:])
+	}))
+	srv.Config.ErrorLog = log.New(io.Discard, "", 0)
+	defer srv.Close()
+	transport := client.Transport
+	defer func() { client.Transport = transport }()
+	client.Transport = srv.Client().Transport
+
+	for name, c := range map[string]struct {
+		change func()
+		asked  string
+	}{
+		"in parts":            {func() {}, "[ bytes=1000- bytes=2000-]"},
+		"the range is unread": {func() { cut, ignore = 0, true }, "[ bytes=1000-]"},
+		"another range":       {func() { cut, odd = 0, true }, "[ bytes=1000- ]"},
+		"no such range":       {func() { cut, status = 0, http.StatusRequestedRangeNotSatisfiable }, "[ bytes=1000- ]"},
+	} {
+		dir := t.TempDir()
+		to := filepath.Join(dir, "a")
+		r := pin("2.340.0", content)
+		r.URL = srv.URL
+		ranges, cut, ignore, odd, status = nil, 1000, false, false, 0
+		if err := r.Fetch(t.Context(), to); err == nil {
+			t.Fatalf("%s: it was cut", name)
+		}
+		if _, err := os.Stat(to); err == nil {
+			t.Errorf("%s: a part is taken for the whole", name)
+		}
+		c.change()
+		for range 2 {
+			if r.Fetch(t.Context(), to) == nil {
+				break
+			}
+		}
+		if raw, err := os.ReadFile(to); err != nil || !strings.HasPrefix(string(raw), content) || int64(len(raw)) != r.size() {
+			t.Errorf("%s: %d bytes, %v", name, len(raw), err)
+		}
+		if got := fmt.Sprint(ranges); got != c.asked {
+			t.Errorf("%s: asked for %s, not %s", name, got, c.asked)
+		}
+		if left, _ := os.ReadDir(dir); len(left) != 1 {
+			t.Errorf("%s: left %v", name, left)
+		}
+	}
+
+	// A part that was damaged says nothing against the file at GitHub.
+	dir := t.TempDir()
+	to := filepath.Join(dir, "a")
+	r := pin("2.340.0", content)
+	r.URL = srv.URL
+	cut, ignore, odd, status = 1000, false, false, 0
+	_ = r.Fetch(t.Context(), to)
+	parts, _ := filepath.Glob(to + ".*")
+	if len(parts) != 1 {
+		t.Fatal(parts)
+	}
+	_ = os.WriteFile(parts[0], []byte(strings.Repeat("x", 1000)), 0o600)
+	cut = 0
+	if err := r.Fetch(t.Context(), to); err != nil {
+		t.Error(err)
+	}
+	// A wrong file is refused, whether it came at once or in parts, and leaves nothing.
+	wrong := pin("2.341.0", strings.Repeat("9", len(content)))
+	wrong.URL = srv.URL
+	cut = 1000
+	for range 3 {
+		if err := wrong.Fetch(t.Context(), to); err == nil {
+			t.Fatal("a wrong file was taken")
+		}
+	}
+	cut = 0
+	if err := wrong.Fetch(t.Context(), to); !errors.Is(err, ErrWrong) {
+		t.Error(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Errorf("left %v", left)
+	}
+	// The part of another version goes when the next one comes.
+	cut = 1000
+	_ = wrong.Fetch(t.Context(), to)
+	cut = 0
+	if err := r.Fetch(t.Context(), to); err != nil {
+		t.Error(err)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 1 {
+		t.Errorf("left %v", left)
+	}
+	_ = os.WriteFile(filepath.Join(dir, ArchiveFile+".x.part"), nil, 0o600)
+	_ = os.Remove(to)
+	if err := Uninstall(dir); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(dir); err == nil {
+		t.Error("a part survives uninstall")
 	}
 }
 

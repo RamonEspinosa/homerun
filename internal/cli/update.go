@@ -597,7 +597,7 @@ func (u *ui) printUpdates(p config.Paths, set config.Settings) {
 		m, _, _ := n.Mine()
 		if st.Waits(m) {
 			soon = "waits, because it needs a newer version of " + app.Name
-		} else if x := (&update.Updater{Paths: p}); x.WantsRunner(st) {
+		} else if x := (&update.Updater{Paths: p}); x.WantsRunner(st) && (set.Updates != config.UpdatesOff || st.Now) {
 			soon = "waits for GitHub's runner, which the service gets for it. Jobs go on with the present one"
 		}
 		u.ok("Updates", "VM image %s %s", n.Version, soon)

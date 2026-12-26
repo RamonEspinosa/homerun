@@ -16,6 +16,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strconv"
@@ -233,7 +234,9 @@ func (r Release) here(path string) bool {
 	return err == nil && hex.EncodeToString(h.Sum(nil)) == r.SHA256
 }
 
-// Fetch downloads the archive to a file and checks it, unless it is there already.
+// Fetch downloads the archive to a file and checks it, unless it is there already. A
+// download that ended early goes on where it stopped, also after a restart: a slow line
+// can need several tries. The file appears only when all of it is there and right.
 func (r Release) Fetch(ctx context.Context, path string) (err error) {
 	if r.here(path) {
 		return nil
@@ -245,46 +248,115 @@ func (r Release) Fetch(ctx context.Context, path string) (err error) {
 	defer func() {
 		watch.Stop()
 		if err != nil {
-			_ = os.Remove(path)
 			if stalled.Load() {
 				err = errors.New("the download stalled")
 			}
 			err = fmt.Errorf("downloading GitHub's runner %s: %w", r.Version, err)
 		}
 	}()
+	// Named after the checksum, so that it never goes on with another file.
+	part := path + "." + r.SHA256 + partEnd
+	f, err := os.OpenFile(part, os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	for {
+		at, err := f.Seek(0, io.SeekEnd)
+		if err != nil {
+			return err
+		}
+		if at < r.Size {
+			err = r.some(ctx, f, at, path, watch)
+		}
+		if err == nil {
+			err = r.check(f)
+		}
+		if err == nil {
+			break
+		}
+		wrong := errors.Is(err, ErrWrong)
+		if at > 0 && (wrong || errors.Is(err, errRange)) {
+			// Only a file that came in one piece says something about the one at GitHub.
+			if err := f.Truncate(0); err != nil {
+				return err
+			}
+			watch.Reset(stall)
+			continue
+		}
+		if wrong || errors.Is(err, ErrGone) {
+			_ = os.Remove(part)
+		}
+		return err
+	}
+	// A VM reads it as another user, whatever this process's umask is. It is public.
+	if err := errors.Join(f.Chmod(0o644), f.Truncate(r.size())); err != nil {
+		return err
+	}
+	return os.Rename(part, path)
+}
+
+const partEnd = ".part"
+
+// errRange means that the server does not go on where it was asked to.
+var errRange = errors.New("the download cannot go on where it ended")
+
+// some makes one request, for what is missing in the file from a place on.
+func (r Release) some(ctx context.Context, f *os.File, at int64, path string, watch *time.Timer) error {
 	q, err := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
 	if err != nil {
 		return err
+	}
+	if at > 0 {
+		q.Header.Set("Range", fmt.Sprintf("bytes=%d-", at))
 	}
 	a, err := client.Do(q)
 	if err != nil {
 		return err
 	}
 	defer a.Body.Close()
-	if a.StatusCode == http.StatusNotFound {
+	switch {
+	case a.StatusCode == http.StatusNotFound:
 		return ErrGone
-	}
-	if a.StatusCode != http.StatusOK {
+	case at > 0 && a.StatusCode == http.StatusRequestedRangeNotSatisfiable,
+		a.StatusCode == http.StatusPartialContent && !strings.HasPrefix(a.Header.Get("Content-Range"), fmt.Sprintf("bytes %d-", at)):
+		return errRange
+	case at > 0 && a.StatusCode == http.StatusPartialContent:
+	case a.StatusCode == http.StatusOK: // all of it, whatever was asked for
+		if at, err = f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := f.Truncate(0); err != nil {
+			return err
+		}
+	default:
 		return errors.New(a.Status)
 	}
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o644)
-	if err != nil {
+	// This one comes, so what is left of others only takes room.
+	old, _ := filepath.Glob(path + ".*" + partEnd)
+	for _, name := range append(old, path) {
+		if name != f.Name() {
+			_ = os.Remove(name)
+		}
+	}
+	_, err = io.Copy(f, io.LimitReader(&steady{Reader: a.Body, watch: watch}, r.Size-at+1))
+	return err
+}
+
+// check reports whether an open file is all of the archive.
+func (r Release) check(f *os.File) error {
+	if _, err := f.Seek(0, io.SeekStart); err != nil {
 		return err
 	}
-	// A VM reads it as another user, whatever this process's umask is. It is public.
-	if err := f.Chmod(0o644); err != nil {
-		return errors.Join(err, f.Close())
-	}
 	h := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, h), io.LimitReader(&steady{Reader: a.Body, watch: watch}, r.Size+1))
-	if err == nil && n != r.Size {
-		err = fmt.Errorf("%w: it has not the %d bytes that it should have", ErrWrong, r.Size)
+	n, err := io.Copy(h, f)
+	switch {
+	case err != nil:
+		return err
+	case n != r.Size:
+		return fmt.Errorf("%w: it has not the %d bytes that it should have", ErrWrong, r.Size)
+	case hex.EncodeToString(h.Sum(nil)) != r.SHA256:
+		return fmt.Errorf("%w: its checksum is wrong", ErrWrong)
 	}
-	if err == nil && hex.EncodeToString(h.Sum(nil)) != r.SHA256 {
-		err = fmt.Errorf("%w: its checksum is wrong", ErrWrong)
-	}
-	if err == nil {
-		err = f.Truncate(r.size())
-	}
-	return errors.Join(err, f.Close())
+	return nil
 }

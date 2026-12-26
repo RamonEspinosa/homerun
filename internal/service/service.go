@@ -226,7 +226,6 @@ type service struct {
 	recheck   bool   // the gate was open, but must be passed again
 	leftOut   string // why the plan in use lacks some kind of job
 	gate      error  // why it did not open the last time
-	preparing bool   // the backend was getting what it lacks, at the last step
 
 	set         config.Settings // as last read
 	unreachable bool            // no internet, or a wrong clock
@@ -436,17 +435,12 @@ func (s *service) pause() {
 // it as soon as that has ended, whatever came of it.
 func (s *service) watchPreparing() {
 	b, ok := s.backend.(runner.Preparer)
-	if !ok || !errors.Is(s.gate, runner.ErrUnprepared) {
-		s.preparing = false
+	if !ok || !errors.Is(s.gate, runner.ErrPreparing) {
 		return
 	}
-	now := b.Preparing()
-	if now {
+	if s.gateNext = (time.Time{}); b.Preparing() {
 		s.gateNext = time.Now().Add(s.opts.GateWait)
-	} else if s.preparing {
-		s.gateNext = time.Time{}
 	}
-	s.preparing = now
 }
 
 // closed notes why no job may start, and when to try again.

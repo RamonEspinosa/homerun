@@ -454,6 +454,32 @@ func TestAnImageIsNotInstalledBeforeItsRunner(t *testing.T) {
 	}
 }
 
+// A look can find the next version while the runner of this one is tried.
+func TestOnlyTheTriedImageIsGivenUp(t *testing.T) {
+	r := machine(t)
+	r.srv.Publish(release.Index{Image: r.srv.Image("2027.02.01", image.Contract, []byte("two"))})
+	r.get()
+	r.do("image", r.GetImage(ctx, nil))
+	_ = r.GetRunner(func(string) (bool, error) {
+		r.srv.Publish(release.Index{Image: r.srv.Image("2027.03.01", image.Contract, []byte("three"))})
+		_, err := r.Look(ctx, false)
+		r.do("look", err)
+		r.do("request", r.Request())
+		return true, errors.New("it does not start")
+	})
+	s := r.state()
+	if s.Image == nil || s.Image.Version != "2027.03.01" || !s.Now || !strings.Contains(s.Last, "2027.02.01 was not installed") {
+		t.Errorf("%+v", s)
+	}
+	if len(s.Refused) != 1 || s.Refused[key("image", "2027.02.01")] == "" {
+		t.Errorf("refused: %v", s.Refused)
+	}
+	r.do("the next one", r.GetImage(ctx, nil))
+	if _, err := image.Open(r.next("image")); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestDamagedDownloadIsNotInstalled(t *testing.T) {
 	r := machine(t)
 	r.srv.Publish(release.Index{Program: r.program("v2", 2000)})

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -219,7 +220,7 @@ func Uninstall(dir string) error {
 		return nil
 	}
 	for _, e := range entries {
-		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || e.Name() == makingDir || e.Name() == changeFile || versionRE.MatchString(e.Name()) {
+		if e.Name() == "state.json" || strings.HasPrefix(e.Name(), ArchiveFile) || e.Name() == lockFile || e.Name() == makingDir || e.Name() == changeFile || versionRE.MatchString(e.Name()) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
@@ -227,7 +228,7 @@ func Uninstall(dir string) error {
 	return err
 }
 
-// ArchiveFile is the name of the download in Temp.
+// ArchiveFile is the name of the download in Temp. A part of one has a longer name.
 const ArchiveFile = "download.tar.gz"
 
 const lockFile, changeFile = ".lock", ".change.lock"

@@ -576,7 +576,7 @@ func (b *Backend) Prepare(ctx context.Context) error {
 			b.mu.Unlock()
 		})
 	}
-	return errors.New("it is being downloaded and tried in a VM")
+	return runner.ErrPreparing
 }
 
 // Preparing implements runner.Preparer.
@@ -693,6 +693,7 @@ func (b *Backend) PrepareImage(ctx context.Context, dir string, patient bool) er
 		err = b.adopt(r, func(s *ghrunner.State) { s.Ahead, s.AheadFor = &r, want.SHA256 })
 	}
 	if unfit := new(unfitError); errors.Is(err, ghrunner.ErrWrong) || errors.As(err, &unfit) {
+		b.dropArchive()
 		return fmt.Errorf("%w: %w", runner.ErrUnfit, err)
 	}
 	return err
@@ -798,6 +799,7 @@ func (b *Backend) getRunner(ctx context.Context, n ghrunner.Release) {
 	var unfit *unfitError
 	switch {
 	case errors.As(err, &unfit):
+		b.dropArchive()
 		b.dismiss(n.Version, err.Error())
 	case err != nil:
 		b.mu.Lock()
@@ -822,8 +824,15 @@ const makeDiskMB = 2 * JobDiskMB
 // unfitError is a fault of the runner itself, not of this machine or the network.
 type unfitError struct{ error }
 
+// dropArchive is for a runner that is not tried again soon. Callers hold the store's lock.
+func (b *Backend) dropArchive() {
+	if path, err := b.o.Runners.Temp(ghrunner.ArchiveFile); err == nil {
+		_ = os.Remove(path)
+	}
+}
+
 // makeRunner leaves the disk in the store's folder Making, for adopt. The archive stays
-// after a failure that is not its own, so that the next try does not download it again.
+// after a failure, so that the next try does not download it again: see dropArchive.
 func (b *Backend) makeRunner(ctx context.Context, n ghrunner.Release, files *Files) (r ghrunner.Runner, err error) {
 	ctx, cancel := context.WithTimeout(ctx, b.runnerTimes.Make)
 	defer cancel()
@@ -832,8 +841,8 @@ func (b *Backend) makeRunner(ctx context.Context, n ghrunner.Release, files *Fil
 		return r, err
 	}
 	defer func() {
-		if unfit := new(unfitError); err == nil || errors.As(err, &unfit) {
-			_ = os.Remove(archive)
+		if err == nil {
+			b.dropArchive()
 		}
 	}()
 	// The archive, and the finished disk.

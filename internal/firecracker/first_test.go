@@ -475,3 +475,31 @@ func TestALostDiskIsNotAdopted(t *testing.T) {
 		t.Errorf("the runner in use is gone: %+v", s.Good)
 	}
 }
+
+// The runner of the installed image is tried again every hour, also one that did not
+// start, so its archive stays. That of an image which is given up goes.
+func TestTheArchiveIsKeptForTheNextTry(t *testing.T) {
+	t.Parallel()
+	r, _ := lacking(t, "Segmentation fault", func(ghrunner.Release) error { return nil })
+	archive, _ := r.o.Runners.Temp(ghrunner.ArchiveFile)
+	if err := r.Prepare(t.Context()); err == nil {
+		t.Fatal("no error")
+	}
+	if _, err := os.Stat(archive); err != nil {
+		t.Error("it will be downloaded again:", err)
+	}
+	if err := r.PrepareImage(t.Context(), r.next("2.310.0"), false); !errors.Is(err, runner.ErrUnfit) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(archive); err == nil {
+		t.Error("it stays for an image that is given up")
+	}
+	newer, g := keeping(t, ableGuest, "Segmentation fault", quick)
+	g.release("2.301.0", 4*24*time.Hour)
+	newer.keep(t)
+	newer.until(t, "it is put aside", func() bool { return len(newer.state().Bad) == 1 })
+	archive, _ = newer.o.Runners.Temp(ghrunner.ArchiveFile)
+	if _, err := os.Stat(archive); err == nil {
+		t.Error("it stays for a version that rests for a week")
+	}
+}
