@@ -41,9 +41,9 @@ func worth(jobs []dispatch.JobRecord, arch string) string {
 	if count == 0 {
 		return ""
 	}
-	which, unit := fmt.Sprintf("Last %d jobs", count), "minutes"
+	which, unit := fmt.Sprintf("Last %d jobs of private repos", count), "minutes"
 	if count == 1 {
-		which = "Last job"
+		which = "Last job of a private repo"
 	}
 	if minutes == 1 {
 		unit = "minute"

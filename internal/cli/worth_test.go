@@ -27,13 +27,13 @@ func TestWhatJobsWouldCostOnGitHub(t *testing.T) {
 		arch string
 		want string
 	}{
-		"100 jobs":            {slices.Repeat([]dispatch.JobRecord{ranFor(4 * time.Minute)}, 100), "amd64", "Last 100 jobs: 400 minutes, worth about $2.40 at GitHub's price."},
-		"on ARM":              {slices.Repeat([]dispatch.JobRecord{ranFor(4 * time.Minute)}, 100), "arm64", "Last 100 jobs: 400 minutes, worth about $2.00 at GitHub's price."},
-		"each job is rounded": {[]dispatch.JobRecord{ranFor(time.Second), ranFor(time.Minute), ranFor(time.Minute + 1)}, "amd64", "Last 3 jobs: 4 minutes, worth about $0.02 at GitHub's price."},
-		"one job":             {[]dispatch.JobRecord{ranFor(time.Second)}, "arm64", "Last job: 1 minute, worth about $0.01 at GitHub's price."},
-		"public and unknown":  {[]dispatch.JobRecord{public, ranFor(10 * time.Minute), unknown}, "amd64", "Last job: 10 minutes, worth about $0.06 at GitHub's price."},
-		"macOS and a size":    {[]dispatch.JobRecord{macOS, large}, "arm64", "Last 2 jobs: 2 minutes, worth about $0.07 at GitHub's price."},
-		"more than a dollar":  {[]dispatch.JobRecord{ranFor(2001 * time.Minute)}, "amd64", "Last job: 2001 minutes, worth about $12.01 at GitHub's price."},
+		"100 jobs":            {slices.Repeat([]dispatch.JobRecord{ranFor(4 * time.Minute)}, 100), "amd64", "Last 100 jobs of private repos: 400 minutes, worth about $2.40 at GitHub's price."},
+		"on ARM":              {slices.Repeat([]dispatch.JobRecord{ranFor(4 * time.Minute)}, 100), "arm64", "Last 100 jobs of private repos: 400 minutes, worth about $2.00 at GitHub's price."},
+		"each job is rounded": {[]dispatch.JobRecord{ranFor(time.Second), ranFor(time.Minute), ranFor(time.Minute + 1)}, "amd64", "Last 3 jobs of private repos: 4 minutes, worth about $0.02 at GitHub's price."},
+		"one job":             {[]dispatch.JobRecord{ranFor(time.Second)}, "arm64", "Last job of a private repo: 1 minute, worth about $0.01 at GitHub's price."},
+		"public and unknown":  {[]dispatch.JobRecord{public, ranFor(10 * time.Minute), unknown}, "amd64", "Last job of a private repo: 10 minutes, worth about $0.06 at GitHub's price."},
+		"macOS and a size":    {[]dispatch.JobRecord{macOS, large}, "arm64", "Last 2 jobs of private repos: 2 minutes, worth about $0.07 at GitHub's price."},
+		"more than a dollar":  {[]dispatch.JobRecord{ranFor(2001 * time.Minute)}, "amd64", "Last job of a private repo: 2001 minutes, worth about $12.01 at GitHub's price."},
 		"none that counts":    {[]dispatch.JobRecord{public, unknown}, "amd64", ""},
 		"no job":              {nil, "amd64", ""},
 	} {
@@ -58,7 +58,7 @@ func TestJobsShowsWhatAllOfThemAreWorth(t *testing.T) {
 			t.Fatal(err)
 		}
 		lines := strings.Split(strings.TrimSpace(out), "\n")
-		if last := lines[len(lines)-1]; !strings.HasPrefix(last, "Last 3 jobs: 4 minutes, worth about $0.02") {
+		if last := lines[len(lines)-1]; !strings.HasPrefix(last, "Last 3 jobs of private repos: 4 minutes, worth about $0.02") {
 			t.Errorf("%v:\n%s", args, out)
 		}
 	}
