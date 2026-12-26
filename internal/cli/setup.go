@@ -439,7 +439,10 @@ func (u *ui) previewSystem(p config.Paths, removal bool) error {
 		if runtime.GOOS == "darwin" {
 			u.say("  puts the VM images in %s, after the first two steps below", backend.TartDir(p))
 		} else {
-			from := "one built here, or else a published one, if there is any"
+			from := "one built here, or else the published one"
+			if runtime.GOARCH != "amd64" {
+				from = "the one built here, because none is published for this processor"
+			}
 			if release.Closed() != nil {
 				from = "the one built here"
 			}
