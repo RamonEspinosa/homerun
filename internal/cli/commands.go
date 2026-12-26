@@ -37,7 +37,7 @@ func load(p config.Paths) (config.Settings, error) {
 }
 
 func repoCmd(p config.Paths, u *ui) *cobra.Command {
-	cmd := &cobra.Command{Use: "repo", Short: "Choose which repos this machine serves", Args: cobra.NoArgs}
+	cmd := group(&cobra.Command{Use: "repo", Short: "Choose which repos this machine serves"})
 	listed := func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		s, _ := config.Load(p)
 		return s.Repos, cobra.ShellCompDirectiveNoFileComp
@@ -104,12 +104,22 @@ func repoCmd(p config.Paths, u *ui) *cobra.Command {
 			if err := u.checkTargets(cmd.Context(), api, targets, s); err != nil {
 				return fmt.Errorf("nothing was added: %w", err)
 			}
+			var added []config.Target
 			for _, t := range targets {
-				if !s.AddRepo(t.String()) && !public {
+				if s.AddRepo(t.String()) {
+					added = append(added, t)
+				} else if !public {
 					u.warn("Unchanged", "%s was listed already", t)
 				}
 			}
-			return config.Save(p, s)
+			if err := config.Save(p, s); err != nil {
+				return err
+			}
+			if len(added) > 0 {
+				u.say("")
+				u.sendJobs(added, s.Label)
+			}
+			return nil
 		},
 	}
 	add.Flags().BoolVar(&public, "public", false, "allow a public repo, after a warning; --public=false takes that back")
@@ -748,7 +758,7 @@ func serviceCmd(p config.Paths) *cobra.Command {
 var hasCaches, clearCaches = backend.HasCaches, backend.ClearCaches
 
 func cacheCmd(p config.Paths, u *ui) *cobra.Command {
-	cmd := &cobra.Command{Use: "cache", Short: "Manage what jobs keep for later ones", Args: cobra.NoArgs}
+	cmd := group(&cobra.Command{Use: "cache", Short: "Manage what jobs keep for later ones"})
 	var all bool
 	clear := &cobra.Command{
 		Use:   "clear [owner/repo...]",

@@ -11,6 +11,7 @@ import (
 	"os/user"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/spf13/cobra"
@@ -51,7 +52,7 @@ Start with:  ` + app.Name + ` setup`,
 		Version:       app.Version,
 		SilenceUsage:  true,
 		SilenceErrors: true,
-		Args:          cobra.NoArgs,
+		// No Args: cobra then refuses unknown commands itself, with a suggestion.
 	}
 	cmd.SetOut(u.out)
 	cmd.AddCommand(
@@ -59,6 +60,26 @@ Start with:  ` + app.Name + ` setup`,
 		testCmd(p, u), updateCmd(p, u), uninstallCmd(p, u), serviceCmd(p), systemCmd(u),
 		aboutCmd(p, u), driveTestCmd(u),
 	)
+	return cmd
+}
+
+// group is for a command that has others below it. Without this, cobra answers a
+// mistyped one with the help and exit code 0, so scripts would take it for a success.
+func group(cmd *cobra.Command) *cobra.Command {
+	cmd.SuggestionsMinimumDistance = 2
+	cmd.Args = func(cmd *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return nil
+		}
+		text := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+		if like := cmd.SuggestionsFor(args[0]); len(like) > 0 {
+			return fmt.Errorf("%s; did you mean %s?", text, strings.Join(like, " or "))
+		}
+		return fmt.Errorf("%s; see `%s --help`", text, cmd.CommandPath())
+	}
+	if cmd.RunE == nil {
+		cmd.RunE = func(cmd *cobra.Command, _ []string) error { return cmd.Help() }
+	}
 	return cmd
 }
 
