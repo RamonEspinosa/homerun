@@ -59,6 +59,6 @@ There is no schedule: publish one when there is a reason, such as a hole in a to
 3. Look through the difference in `THIRD-PARTY.txt` and `go-sources.txt`. Is there a licence of a new kind? Then find out what it asks for.
 4. Update the versions in [SOURCES.md](SOURCES.md). Run `go test ./release`, and merge all of it.
 5. On an x86_64 machine, on that commit: `image/build.sh && image/test/run.sh`. Wait for `THE IMAGE PASSED`.
-6. Run `python3 -I image/sources.py collect`. It downloads about 1.5 GB the first time, and ends with `the sources are complete`. If a package is `not in Ubuntu's archive at the moments`, it says what to add.
+6. Run `python3 -I image/sources.py collect`. It downloads about 1.3 GB the first time, and ends with `the sources are complete`. If a package is `not in Ubuntu's archive at the moments`, it says what to add.
 7. Go on with [Make a release](../docs/signing.md#make-a-release), from step 2.
 8. On a machine without an image, run `homerun setup`. You see `downloaded and checked`.
