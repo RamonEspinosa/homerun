@@ -706,7 +706,7 @@ func TokenLink(targets []config.Target, files bool) string {
 	q := url.Values{
 		"name":        {app.Name},
 		"description": {"Lets " + app.Name + " run GitHub Actions jobs on your own machine"},
-		"expires_in":  {"366"},
+		"expires_in":  {tokenDays},
 		"actions":     {"read"},
 	}
 	if files {
@@ -730,12 +730,15 @@ func TokenLink(targets []config.Target, files bool) string {
 
 const tokenForm = "https://github.com/settings/personal-access-tokens/new?"
 
+// tokenDays is the most that GitHub's form takes. With 366 it shows an error.
+const tokenDays = "365"
+
 // UpdateTokenLink is the form for a token that can read this project's
 // releases, and nothing else.
 func UpdateTokenLink() string {
 	owner, _, _ := strings.Cut(app.Project(), "/")
 	return tokenForm + url.Values{
 		"name": {app.Name + "-updates"}, "description": {"Lets " + app.Name + " download its own updates"},
-		"expires_in": {"366"}, "contents": {"read"}, "target_name": {owner},
+		"expires_in": {tokenDays}, "contents": {"read"}, "target_name": {owner},
 	}.Encode()
 }

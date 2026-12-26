@@ -184,6 +184,11 @@ func TestRemoveRunner(t *testing.T) {
 }
 
 func TestTokenLink(t *testing.T) {
+	for _, l := range []string{TokenLink(nil, false), UpdateTokenLink()} {
+		if !strings.Contains(l, "expires_in=365&") { // GitHub's form refuses 366
+			t.Error(l)
+		}
+	}
 	link := TokenLink([]config.Target{{Owner: "acme"}, {Owner: "acme", Repo: "x"}}, false)
 	for _, want := range []string{"target_name=acme", "administration=write", "organization_self_hosted_runners=write", "actions=read"} {
 		if !strings.Contains(link, want) {
