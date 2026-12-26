@@ -630,6 +630,9 @@ func (s *service) starting() {
 	}
 	s.endings = dispatch.RecentEndings(old.Endings) // until the dispatcher runs, which has its own list
 	st := Status{Hints: hints, Endings: s.endings, Version: app.Version, Updated: time.Now(), Started: s.started, Starting: true, JobsOff: s.jobsOff, Limit: old.Limit, Runners: old.Runners, Saving: old.Saving}
+	if u, err := config.PingURL(s.paths); err != nil || !u.Empty() {
+		st.Ping = &Ping{} // on, but none sent since this start
+	}
 	// Not worth a wait for a busy disk: the next one follows after the check.
 	if err := config.WriteJSONUnsynced(statusFile(s.paths), st); err != nil {
 		s.log.Error("cannot write the status", "error", err)

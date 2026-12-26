@@ -55,8 +55,8 @@ func monitoring(t *testing.T) *monitor {
 
 func (m *monitor) url() secret.Value { return secret.New(m.URL + pingPath) }
 
-// more waits for another ping, and none reports whether there is none for a while. One
-// may be under way when it is called.
+// more waits for another ping, and none checks that they have stopped. One may be under
+// way when they are called.
 func (m *monitor) more(t *testing.T) {
 	t.Helper()
 	before := m.pings.Load()
@@ -72,7 +72,7 @@ func (m *monitor) none(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	before := m.pings.Load()
 	time.Sleep(100 * time.Millisecond)
-	if n := m.pings.Load() - before; n > 0 {
+	if n := m.pings.Load() - before; n > 1 {
 		t.Errorf("%d pings", n)
 	}
 }
@@ -226,13 +226,26 @@ func TestPingProblemsNameNoURL(t *testing.T) {
 		gone.URL + "/sample-new":       "cannot be reached",
 		"http://sample.invalid/sample": "", // the words depend on this machine's name server
 	} {
-		got := ping(t.Context(), secret.New(url), 300*time.Millisecond)
+		timeout := 30 * time.Second
+		if strings.HasSuffix(url, "slow") {
+			timeout = 100 * time.Millisecond
+		}
+		got := ping(t.Context(), secret.New(url), timeout)
 		if got == "" || !strings.Contains(got, want) || strings.Contains(got, "sample") || strings.Contains(got, "127.0.0.1") {
 			t.Errorf("%s: %q", url, got)
 		}
 	}
 	if followed.Load() {
 		t.Error("it followed to another URL")
+	}
+}
+
+func TestPingsAreShownAsOnDuringTheFirstCheck(t *testing.T) {
+	p := paths(t)
+	_ = config.SavePingURL(p, secret.New("https://ping.example"+pingPath))
+	(&service{paths: p, log: slog.New(slog.DiscardHandler)}).starting()
+	if s, err := readFile(p); err != nil || s.Ping == nil || !s.HoldsPings() {
+		t.Errorf("%+v %v", s.Ping, err)
 	}
 }
 

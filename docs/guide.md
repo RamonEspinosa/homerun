@@ -120,7 +120,13 @@ Without the variable `CI_RUNNER`, new runs use GitHub's runners, and your plan's
 
 **If the machine is off, jobs do not move by themselves.** They wait, and fail after 24 hours. These steps need only GitHub's own tool [`gh`](https://cli.github.com), on any computer where you are logged in with it (`gh auth login`), so they also work when the machine cannot be reached.
 
-**1. Switch the repo.** Put your repo in place of `owner/repo`:
+**1. Switch the repo.** Put your repo in place of `owner/repo`. If you chose another label or have several sizes, first note what is set, because you need it for the way back:
+
+```sh
+gh variable list -R owner/repo
+```
+
+Then:
 
 ```sh
 # New runs use GitHub's runners
@@ -136,8 +142,6 @@ A [size of its own](#a-size-of-its-own-for-some-jobs) has its own variable, so s
 gh variable delete CI_RUNNER_LARGE -R owner/repo
 gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R owner/repo
 ```
-
-`gh variable list -R owner/repo` shows what is set. If you chose [another label](#daily-use), use that one: note it before you delete the variable.
 
 **For several repos**, list them once. If a variable is not there, `gh` says so and the loop goes on:
 
@@ -159,14 +163,16 @@ done
 **2. Cancel the runs that wait.** They keep the old label. A run in which other jobs have begun already can be listed as `in_progress`:
 
 ```sh
-gh run list -R owner/repo --status queued
-gh run list -R owner/repo --status in_progress
+gh run list -R owner/repo --status queued --limit 100
+gh run list -R owner/repo --status in_progress --limit 100
 gh run cancel RUN_ID -R owner/repo
 ```
 
+If a run does not end, add `--force` to the last line.
+
 **3. Start them again**, as new runs:
 
-- **After a push:** push again. `git commit --allow-empty -m "Run CI again"` makes a commit without changes.
+- **After a push:** push again. `git commit --allow-empty -m "Run CI again"` makes a commit without changes, which does not start workflows that are limited to some `paths`.
 - **For a pull request:** push to its branch, or close and reopen it. Reopening starts workflows that do not limit the `types` of `pull_request`.
 - **With `workflow_dispatch` in the workflow:** `gh workflow run ci.yml -R owner/repo --ref BRANCH`.
 
@@ -186,7 +192,7 @@ With [Healthchecks.io](https://healthchecks.io), as an example; it has a free pl
    homerun ping set
    ```
 
-4. After a minute, `homerun status` says whether the last ping worked.
+4. After a minute, `homerun status` says whether the last ping worked. Look at the check on Healthchecks.io, too: it must show the ping. That service also answers with a success if it does not know the URL.
 
 To see an alert once, turn the machine off for longer than the grace time.
 
