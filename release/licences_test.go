@@ -45,7 +45,7 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"IMAGE_VERSION", "UBUNTU_SNAPSHOT", "KERNEL_VERSION", "KERNEL_SHA256", "RUNNER_VERSION", "DOCKER_CE_VERSION",
+	for _, name := range []string{"IMAGE_VERSION", "UBUNTU_SNAPSHOT", "KERNEL_VERSION", "KERNEL_SHA256", "DOCKER_CE_VERSION",
 		"CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "NODE_VERSION", "GH_VERSION", "YQ_VERSION", "QEMU_VERSION", "TINI_VERSION"} {
 		m := regexp.MustCompile(`(?m)^` + name + `=(\S+)$`).FindSubmatch(versions)
 		if m == nil {
@@ -69,24 +69,28 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 	}
 }
 
-// The list of what is in Docker's programs, gh, yq and the runner is made by a script
-// that needs the internet, so this only finds that it was forgotten.
+// The list of what is in Docker's programs, gh and yq is made by a script that
+// needs the internet, so this only finds that it was forgotten.
 func TestNoticesAreForTheVersionsOfTheImage(t *testing.T) {
 	notices, err := os.ReadFile("../image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt")
 	if err != nil {
 		t.Fatal(err)
 	}
 	versions, _ := os.ReadFile("../image/versions.env")
-	for _, name := range []string{"RUNNER_VERSION", "DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION"} {
+	for _, name := range []string{"DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION"} {
 		line := regexp.MustCompile(`(?m)^` + name + `=\S+\n`).Find(versions)
 		if line == nil || !strings.Contains(string(notices), "\n"+string(line)) {
 			t.Errorf("run: mise exec -- python3 -I image/notices.py, because of %s", line)
 		}
 	}
-	for _, part := range []string{"moby/moby", "opencontainers/runc", "Microsoft.NETCore.App.Runtime.linux-x64/", "undici", "Go, https://go.dev"} {
+	for _, part := range []string{"moby/moby", "opencontainers/runc", "Go, https://go.dev"} {
 		if !strings.Contains(string(notices), part) {
 			t.Errorf("THIRD-PARTY.txt lacks %s", part)
 		}
+	}
+	// The published image does not have the runner, so its notices would be wrong.
+	if strings.Contains(string(notices), "Microsoft.AspNet.WebApi.Client") || strings.Contains(string(notices), "RUNNER_VERSION") {
+		t.Error("THIRD-PARTY.txt has parts of GitHub's runner")
 	}
 	docs, _ := os.ReadFile("../image/rootfs/usr/share/doc/ci-runners/copyright")
 	if !strings.Contains(string(docs), "homerun job image") || !strings.Contains(strings.Join(strings.Fields(string(docs)), " "), "not made or endorsed by Canonical or Docker") {

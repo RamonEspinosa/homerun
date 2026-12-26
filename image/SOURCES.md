@@ -1,8 +1,8 @@
 # Licences and sources of the VM image
 
-For the homerun job image 2026.12.26.1. It is built from Ubuntu packages and from others, and is not made or endorsed by Canonical or Docker. The versions are those of [versions.env](versions.env); a test compares the two. The exact version of every package is in `packages-ARCH.txt`, beside the image.
+For the homerun job image 2026.12.26.2. It is built from Ubuntu packages and from others, and is not made or endorsed by Canonical or Docker. The versions are those of [versions.env](versions.env); a test compares the two. The exact version of every package is in `packages-ARCH.txt`, beside the image.
 
-**This page is not legal advice, and nobody with that training has read it.** It says what is known; [what is open](#open) is at the end.
+**This page is not legal advice, and nobody with that training has read it.** It says what is known; [what is left as it is](#open) is at the end.
 
 ## Where the source is
 
@@ -37,7 +37,6 @@ Their licences ask for the licence text and notices, not for source. The texts a
 |---|---|---|
 | Docker 29.10.2, containerd 2.4.3, Buildx 0.39.1, Compose 5.8.1 | Apache-2.0 | https://github.com/moby/moby, https://github.com/docker/cli, https://github.com/containerd/containerd, https://github.com/docker/buildx, https://github.com/docker/compose |
 | `/usr/lib/ci-runners` and the other files of `image/rootfs`, except `usr/share/doc` | Apache-2.0 | This repo |
-| GitHub's runner 2.339.1 | MIT, but see [Open](#open); it brings Node and .NET along | https://github.com/actions/runner |
 | Node 24.24.0 | MIT, and others in its `LICENSE` | https://github.com/nodejs/node |
 | `gh` 2.108.0 | MIT | https://github.com/cli/cli |
 | `yq` 4.55.1 | MIT | https://github.com/mikefarah/yq |
@@ -45,15 +44,18 @@ Their licences ask for the licence text and notices, not for source. The texts a
 **What is compiled into these programs** has licences of its own. They are in `/usr/share/doc/ci-runners/THIRD-PARTY.txt` in the image, and as `THIRD-PARTY.txt` beside it. `image/notices.py` makes that list from the programs themselves:
 
 - Go programs name the modules they were made of. Go gets those and checks them against its public list of checksums. Docker's command line names none, so for that one it is everything that its source asks for.
-- GitHub's runner names its NuGet packages. The script compares their files with the libraries in its folder `bin`, and stops if a library belongs to no package. The Node that the runner brings has its `LICENSE` beside it, in `/opt/actions-runner/externals`.
 
 Firecracker and slirp4netns run on the machine and are not in the image. `homerun` downloads them from their own projects. The kernel's configuration is based on one of Firecracker's. Whether a list of settings needs a notice, we do not know, so Firecracker's licence (Apache-2.0) and notice are beside it in the archive.
 
+## GitHub's runner
+
+**It is not in the published image.** Each machine downloads it [from GitHub](https://github.com/actions/runner), and checks it against the checksum that comes with the image. `release/publish.sh` refuses an image that contains it.
+
+The reason is one library in it, `System.Net.Http.Formatting.dll`, from Microsoft's NuGet package `Microsoft.AspNet.WebApi.Client` 6.0.0. It is not open source as packaged: the "Microsoft .NET Library" terms let you pass it on as a part of your own programs, not alone, and only if those who get it agree to terms that protect it as much.
+
+An image that you build for yourself with `image/build.sh` does contain the runner. This page and `THIRD-PARTY.txt` are not enough for passing on such an image.
+
 ## Open
-
-For the owner's decision, or a lawyer:
-
-- **One library in GitHub's runner is not open source as packaged:** `System.Net.Http.Formatting.dll`, from Microsoft's NuGet package `Microsoft.AspNet.WebApi.Client` 6.0.0. That package comes with the "Microsoft .NET Library" terms. They let you pass it on as a part of your own programs, not alone, and only if those who get it agree to terms that protect it as much. GitHub publishes it inside its runner, whose own licence is MIT. The text is in `THIRD-PARTY.txt`. Whether that is enough for an image that contains the unchanged runner is not decided.
 
 Known, and left as it is:
 

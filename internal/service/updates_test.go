@@ -18,6 +18,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/credential"
 	"github.com/RamonEspinosa/homerun/internal/dispatch"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
 	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
@@ -50,7 +51,7 @@ func updatable(t *testing.T) *updating {
 	u.x = &update.Updater{Paths: u.p, Exe: filepath.Join(folder(t), app.Name),
 		Source: func() (release.Source, error) { return u.srv.Source(), nil },
 		Ask: func(context.Context, string) (update.About, error) {
-			return update.About{Version: "v2", Contract: image.Contract}, nil
+			return update.About{Version: "v2", Contract: image.OldestContract, Newest: image.Contract}, nil
 		}}
 	files := map[string][]byte{app.Name: []byte("v2")}
 	if runtime.GOOS == "linux" {
@@ -59,7 +60,7 @@ func updatable(t *testing.T) *updating {
 	for name := range files {
 		_ = os.WriteFile(filepath.Join(filepath.Dir(u.x.Exe), name), []byte("v1"), 0o755)
 	}
-	u.srv.Publish(release.Index{Program: u.srv.Program("v2", time.Unix(2000, 0), files), Image: u.srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	u.srv.Publish(release.Index{Program: u.srv.Program("v2", time.Unix(2000, 0), files), Image: u.srv.Image("2027.01.01", image.OldestContract, []byte("disk"))})
 	u.o = Options{Every: 5 * time.Millisecond, GateWait: 10 * time.Millisecond, OnlineWait: 10 * time.Millisecond, Updates: u.x,
 		UpdateTiming: UpdateTiming{Every: time.Hour, Retry: time.Hour, Patient: time.Hour, Quiet: 20 * time.Millisecond,
 			Prove: time.Hour, Hang: time.Hour, Alive: time.Hour}}
@@ -151,6 +152,181 @@ func TestUpdateWithAHoleIsTakenBack(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	u.has("v1")
+}
+
+type lacksRunner struct {
+	*fake.Backend
+	why error
+}
+
+func (b lacksRunner) Prepare(context.Context) error { return b.why }
+func (b lacksRunner) Preparing() bool               { return false }
+
+// The version before is the only one that works, also if jobs were off for a moment when
+// the service switched. So a runner that is missing never counts as working.
+func TestAnUpdateWithoutARunnerIsNeverConfirmed(t *testing.T) {
+	for _, why := range []error{errors.New("503 Service Unavailable"), ghrunner.ErrWrong} {
+		for _, off := range []bool{false, true} {
+			u := updatable(t)
+			ended, _ := u.run(fake.New())
+			u.restarts(ended)
+			u.has("v2")
+			s, _ := update.Read(u.p)
+			s.Trial.Off = off
+			if err := config.WriteJSON(filepath.Join(u.p.StateDir, "update.json"), s); err != nil {
+				t.Fatal(err)
+			}
+			u.o.UpdateTiming.Alive, u.o.UpdateTiming.Prove = 20*time.Millisecond, 200*time.Millisecond
+			ended, _ = u.run(lacksRunner{fake.New(), why})
+			u.restarts(ended)
+			u.has("v1")
+			if s, _ := update.Read(u.p); s.Trial != nil || !strings.Contains(s.Last, why.Error()) {
+				t.Errorf("off %v: %+v", off, s)
+			}
+		}
+	}
+}
+
+// getter is a backend that gets the runner for a newer image, or fails.
+type getter struct {
+	*fake.Backend
+	get func(dir string) error
+}
+
+func (b getter) PrepareImage(_ context.Context, dir string, _ bool) error { return b.get(dir) }
+
+// Jobs go on with the image before for as long as the runner of the next one is not
+// here. Nothing is downloaded twice, and nothing restarts.
+func TestAnImageWaitsForItsRunner(t *testing.T) {
+	for name, c := range map[string]struct {
+		fail error
+		want string // in the state
+	}{
+		"offline": {errors.New("503"), "waits for GitHub's runner"},
+		"unfit":   {runner.ErrUnfit, "was not installed"},
+		"a job":   {runner.ErrNotNow, ""},
+	} {
+		t.Run(name, func(t *testing.T) { waitsForItsRunner(t, c.fail, c.want) })
+	}
+}
+
+func waitsForItsRunner(t *testing.T, fail error, want string) {
+	u := updatable(t)
+	u.srv.Publish(release.Index{Image: u.srv.Image("2027.01.01", image.Contract, []byte("disk"))})
+	u.o.UpdateTiming.Retry = 30 * time.Millisecond
+	var tries atomic.Int64
+	var works atomic.Bool
+	b := getter{fake.New(), func(dir string) error {
+		tries.Add(1)
+		if !works.Load() {
+			return fail
+		}
+		img, err := image.Open(dir)
+		if err != nil {
+			return err
+		}
+		store := ghrunner.Open(ghrunner.Dir(u.p))
+		_ = os.MkdirAll(filepath.Dir(store.Making()), 0o700)
+		_ = os.WriteFile(store.Making(), []byte("disk"), 0o600)
+		disk, _ := image.Sum(store.Making())
+		made := ghrunner.Runner{Version: img.Runner.Version, Disk: disk}
+		_, err = store.Adopt(made, func(s *ghrunner.State) { s.Ahead, s.AheadFor = &made, img.Runner.SHA256 })
+		return err
+	}}
+	ended, _ := u.run(b)
+	if fail == runner.ErrUnfit {
+		u.wait("given up", func(s update.State) bool { return s.Image == nil && strings.Contains(s.Last, want) })
+	} else {
+		until(t, u.p, "tried again and again", func(Status) bool { return tries.Load() > 3 })
+		if s, _ := update.Read(u.p); s.Image == nil || !strings.Contains(s.Problem, want) || want == "" && s.Problem != "" {
+			t.Errorf("%+v", s)
+		}
+	}
+	select {
+	case <-ended:
+		t.Fatalf("the service switched to an image without its runner")
+	case <-time.After(100 * time.Millisecond):
+	}
+	until(t, u.p, "jobs go on", func(s Status) bool { return s.JobsOff == "" })
+	if _, err := image.Peek(image.Dir(u.p)); err == nil {
+		t.Errorf("it is installed")
+	}
+	if n := len(u.srv.Requests); n != 2 { // the kernel and the root disk
+		t.Errorf("%d downloads", n)
+	}
+	if fail == runner.ErrUnfit {
+		if tries.Load() != 1 {
+			t.Errorf("tried %d times", tries.Load())
+		}
+		return
+	}
+	works.Store(true)
+	u.restarts(ended)
+	if img, err := image.Open(image.Dir(u.p)); err != nil || img.ImageVersion != "2027.01.01" || len(u.srv.Requests) != 2 {
+		t.Errorf("%+v %v, %v", img, err, u.srv.Requests)
+	}
+}
+
+// fetching is a backend that gets its first runner in the background.
+type fetching struct {
+	*fake.Backend
+	busy, here *atomic.Bool
+}
+
+func (b fetching) Preparing() bool { return b.busy.Load() }
+func (b fetching) Prepare(context.Context) error {
+	if b.here.Load() {
+		return nil
+	}
+	b.busy.Store(true)
+	return runner.ErrPreparing
+}
+
+// The rest of the service goes on during a download, and jobs begin right after it.
+func TestTheServiceGoesOnWhileItGetsTheRunner(t *testing.T) {
+	u := updatable(t)
+	u.srv.Publish(release.Index{})
+	u.o.GateWait = time.Hour
+	b := fetching{fake.New(), new(atomic.Bool), new(atomic.Bool)}
+	_, _ = u.run(b)
+	until(t, u.p, "it says why", func(s Status) bool { return strings.Contains(s.JobsOff, "it is being downloaded") })
+	if err := os.WriteFile(u.p.SettingsFile(), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	until(t, u.p, "settings are read", func(s Status) bool { return s.Problem != "" })
+	if err := config.Save(u.p, config.Defaults()); err != nil {
+		t.Fatal(err)
+	}
+	b.here.Store(true)
+	b.busy.Store(false)
+	until(t, u.p, "jobs can run", func(s Status) bool { return s.JobsOff == "" && s.Problem == "" })
+}
+
+// brief is a backend whose download ends before the service looks again.
+type brief struct {
+	*fake.Backend
+	asked *atomic.Int64
+}
+
+func (b brief) Preparing() bool { return false }
+func (b brief) Prepare(context.Context) error {
+	if b.asked.Add(1) == 1 {
+		return runner.ErrPreparing
+	}
+	return errors.New("429 Too Many Requests")
+}
+
+func TestADownloadThatEndsAtOnceIsNoticed(t *testing.T) {
+	u := updatable(t)
+	u.srv.Publish(release.Index{})
+	u.o.GateWait = time.Hour
+	b := brief{fake.New(), new(atomic.Int64)}
+	_, _ = u.run(b)
+	until(t, u.p, "it says why", func(s Status) bool { return strings.Contains(s.JobsOff, "429") })
+	time.Sleep(100 * time.Millisecond)
+	if n := b.asked.Load(); n != 2 {
+		t.Errorf("asked %d times, though it has to wait now", n)
+	}
 }
 
 // Without internet, the new version cannot show anything, and is not to blame.

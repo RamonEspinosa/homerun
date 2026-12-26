@@ -5,6 +5,7 @@ How to start such a VM is described in [docs/vm-contract.md](../docs/vm-contract
 
 ```
 image/build.sh [arm64|x86_64] [kernel|rootfs|all]   # default: this machine, all
+image/build.sh --without-runner ...                 # as it is published
 image/test/run.sh                                   # prove the result in a VM
 image/test/android.sh                               # try Android tests on a device, x86_64 only
 image/test/stall.sh                                 # find out why a VM loses its network while it writes
@@ -14,7 +15,7 @@ mise exec -- python3 -I image/notices.py            # list the licences again, a
 ```
 
 The result is in `~/.cache/homerun-build/out/<arch>/`: `vmlinux`, `rootfs.img`, `manifest.json`,
-plus `kernel.config` and `packages.txt` for reference, and `sources.txt`, `licences.txt` and `build.sha256`, which `sources.py` checks before an image is published.
+plus `kernel.config` and `packages.txt` for reference, and `sources.txt`, `licences.txt`, `files.txt` and `build.sha256`, which `sources.py` checks before an image is published.
 
 ## Requirements
 
@@ -40,12 +41,15 @@ Inputs are pinned, but two builds are not guaranteed to be identical byte for by
 Change `versions.env`, including `IMAGE_VERSION`, run `image/notices.py`, then build and test. The build stops if the notices are for other versions.
 GitHub stops sending jobs to runners that are too old (63 days), but machines [replace the runner by themselves](../docs/runner-updates.md). Raise `RUNNER_VERSION` with each new image: it is what a new machine starts with.
 
+**With or without GitHub's runner.** An image that you build for your own machine has the runner inside. So it also works with every released version of `homerun`, and setup downloads nothing more. A published one must not have it, because [a part of it is not open source](SOURCES.md#githubs-runner): `--without-runner` leaves it out, and puts its version, size and checksum into `manifest.json`. Machines then [get it from GitHub](../docs/runner-updates.md#the-first-runner). `image/test/run.sh` tests both kinds. It makes a disk of the runner as machines do, and runs its jobs with that if the image has none.
+
 ## Publishing
 
 **No image is published now**, so every machine builds its own. If that changes: after building and testing, `mise exec -- release/publish.sh --image x86_64` shows what a release would hold, and `--publish` uploads it. Machines take it once the owner has [signed](../docs/signing.md) the changed `release/index.json` and it is on the default branch. [docs/updates.md](../docs/updates.md) explains the rest.
 
 - The published image is the **homerun job image**, for x86_64 only. Its name has neither Ubuntu's nor Docker's in it, and every release says that it is built from Ubuntu packages and is not made or endorsed by Canonical or Docker.
 - Raise `IMAGE_VERSION` for every release: a published version never changes.
+- Build it with `--without-runner`. `release/publish.sh` refuses one with GitHub's runner in it.
 - Do not publish an image that has not passed `image/test/run.sh` on a machine of its own kind.
 
 **Licences.** Handing the image to anyone else is distribution, and much of it is GPL software. So each release has the complete source of those parts beside the image, and `release/publish.sh` refuses an image if a source or a notice is missing. [SOURCES.md](SOURCES.md) says what is in there.
@@ -58,7 +62,7 @@ There is no schedule: publish one when there is a reason, such as a hole in a to
 2. Run `mise exec -- python3 -I image/notices.py`. If it stops, a part has no known licence: look for it, and do not guess.
 3. Look through the difference in `THIRD-PARTY.txt` and `go-sources.txt`. Is there a licence of a new kind? Then find out what it asks for.
 4. Update the versions in [SOURCES.md](SOURCES.md). Run `go test ./release`, and merge all of it.
-5. On an x86_64 machine, on that commit: `image/build.sh && image/test/run.sh`. Wait for `THE IMAGE PASSED`.
+5. On an x86_64 machine, on that commit: `image/build.sh --without-runner && image/test/run.sh`. Wait for `THE IMAGE PASSED`.
 6. Run `python3 -I image/sources.py collect`. It downloads about 1.3 GB the first time, and ends with `the sources are complete`. If a package is `not in Ubuntu's archive at the moments`, it says what to add.
 7. Go on with [Make a release](../docs/signing.md#make-a-release), from step 2.
-8. On a machine without an image, run `homerun setup`. You see `downloaded and checked`.
+8. On a machine without an image, run `homerun setup`. You see `downloaded and checked`, and then that GitHub's runner is here and starts in a VM.

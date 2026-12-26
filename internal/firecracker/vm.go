@@ -154,7 +154,7 @@ func (b *Backend) boot(ctx context.Context, id string, cpus, memoryMB int) (*vm,
 func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, memoryMB int, s script) (_ *vm, err error) {
 	public := s.public
 	check := public.IsValid()
-	files, err := b.o.Files()
+	files, err := b.filesOr(s.files)
 	if err != nil {
 		return nil, err
 	}
@@ -168,7 +168,7 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if check {
 		what, need = "the network check", checkDiskMB
 	} else if s.source != "" {
-		what, need = "GitHub's newer runner", 2*JobDiskMB
+		what, need = "making a disk of GitHub's runner", makeDiskMB
 	}
 	b.trimCaches(need)
 	free, err := disk.Room(b.o.Disk, what, need, b.o.KeepDiskMB)
@@ -180,7 +180,9 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	v.idle = s.idle
 	r := s.runner
 	if owner == nil {
-		r = b.jobRunner(files.Image, v)
+		if r = b.jobRunner(files.Image, v); r == nil && files.Image.Runner != nil {
+			return nil, errNoRunner
+		}
 	}
 	defer func() {
 		if err != nil {
@@ -247,7 +249,9 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	}
 	runnerPath := ""
 	if r != nil { // the last one: the guest counts them
-		runnerPath = b.o.Runners.Path(r.Version)
+		if runnerPath = s.runnerDisk; runnerPath == "" {
+			runnerPath = b.o.Runners.Path(r.Version)
+		}
 		v.disk = &runnerDisk{Device: "vd" + string(rune('a'+len(config["drives"].([]any)))), Size: r.Disk.Size}
 		config["drives"] = append(config["drives"].([]any), drive("runner", runnerFile, true, engine))
 	}
@@ -279,8 +283,8 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if err != nil {
 		return nil, err
 	}
-	if m.Contract != image.Contract {
-		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d", m.Contract, image.Contract)
+	if !image.Speaks(m.Contract) {
+		return nil, fmt.Errorf("the VM speaks version %d of the contract, not %d to %d", m.Contract, image.OldestContract, image.Contract)
 	}
 	if !b.canTake(files.Image, m.Features) && v.disk != nil {
 		if owner != nil {
@@ -294,6 +298,14 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	v.late = v.cached && slices.Contains(m.Features, "late_cache") && slices.Contains(m.Features, "cache_base")
 	b.o.Log.Debug("VM is ready", "vm", id, "seconds", time.Since(v.Created).Seconds())
 	return v, nil
+}
+
+// filesOr returns the given files, or else those of jobs.
+func (b *Backend) filesOr(f *Files) (Files, error) {
+	if f != nil {
+		return *f, nil
+	}
+	return b.o.Files()
 }
 
 // machine is Firecracker's configuration. Paths are relative to the VM's folder,

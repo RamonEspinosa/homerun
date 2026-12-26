@@ -129,6 +129,35 @@ type PoolChecker interface {
 	Held(pool string) int
 }
 
+// Preparer is a Backend that can lack something which it gets by itself, once the
+// network block is proven, and without which no job may start.
+type Preparer interface {
+	// Prepare gets it, which can take minutes, or says why that failed. It returns at
+	// once if nothing is missing. A backend of the service never waits: Prepare then only
+	// says that something is missing, and Preparing whether it is still at it.
+	Prepare(ctx context.Context) error
+	Preparing() bool
+}
+
+// ImagePreparer is a Backend that can get what an image lacks before that replaces the
+// present one, so that no job has to wait for it.
+type ImagePreparer interface {
+	// PrepareImage does it for the image in a folder, which can take minutes. While
+	// patient, jobs come first. The error is ErrNotNow or ErrUnfit, or neither if it is
+	// worth another try later.
+	PrepareImage(ctx context.Context, dir string, patient bool) error
+}
+
+// ErrPreparing is the answer of Prepare while a backend of the service is still at it.
+var ErrPreparing = errors.New("it is being downloaded and tried in a VM")
+
+// ErrNotNow means that nothing was tried, or that a job came. ErrUnfit means that the
+// same would fail again, whenever it is tried.
+var (
+	ErrNotNow = errors.New("this has to wait")
+	ErrUnfit  = errors.New("GitHub's runner for it cannot be used")
+)
+
 // StorageChecker is a Backend whose environments may be on a drive that can go
 // missing.
 type StorageChecker interface {
@@ -232,6 +261,10 @@ type Proof struct {
 // and delay, and only while GitHub has not reported a job for the runner.
 var ErrRefused = errors.New("GitHub refuses the runner as too old, so jobs cannot start")
 
+// ErrUnprepared is wrapped when the reason not to run jobs is that Preparer failed. The
+// network block works then.
+var ErrUnprepared = errors.New("GitHub's runner is not here yet")
+
 // ErrGateClosed is wrapped by every reason not to run jobs.
 var ErrGateClosed = errors.New("jobs are off")
 
@@ -241,7 +274,8 @@ var ErrExposed = errors.New("the network block does not work")
 
 // Gate is the hard condition for running real jobs. It returns nil only when a
 // real environment was started and every forbidden address was tried from inside
-// and not reached. Anything missing or uncertain keeps it closed.
+// and not reached, and the backend has all that a job needs. Anything missing or
+// uncertain keeps it closed.
 func Gate(ctx context.Context, b Backend) error {
 	if b == nil {
 		return fmt.Errorf("%w: there is nothing to isolate them with", ErrGateClosed)
@@ -255,6 +289,11 @@ func Gate(ctx context.Context, b Backend) error {
 	}
 	if err := p.Check(); err != nil {
 		return fmt.Errorf("%w: %w", ErrGateClosed, err)
+	}
+	if b, ok := b.(Preparer); ok {
+		if err := b.Prepare(ctx); err != nil {
+			return fmt.Errorf("%w: %w: %w", ErrGateClosed, ErrUnprepared, err)
+		}
 	}
 	return nil
 }

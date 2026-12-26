@@ -20,6 +20,7 @@ import argparse
 import fcntl
 import hashlib
 import io
+import json
 import lzma
 import os
 import re
@@ -42,9 +43,12 @@ NOT_UBUNTU = {"docker-ce": "DOCKER_CE_VERSION", "docker-ce-cli": "DOCKER_CE_VERS
 # must say is compiled into them, because its licence asks for the source.
 STATIC = {"qemu-user": ("qemu", {"glibc", "glib2.0"}), "tini-static": ("tini", {"glibc"})}
 # Folders of /usr/share/doc whose texts no package brings: the files that must be there.
-NOTICES = ("ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright", "actions-runner/copyright",
+NOTICES = ("ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright",
            "qemu/copyright", "qemu/COPYING", "qemu/COPYING.LIB", "qemu/copyright.libglib2.0-0t64", "qemu/copyright.libsysprof-capture-4-dev",
            "docker-init/copyright")
+# GitHub's runner, and the library in it that is not open source. Machines get it from
+# GitHub: a published image must not pass it on.
+RUNNER = re.compile(r"(opt/actions-runner|usr/share/doc/actions-runner)/|(.*/)?(Runner\.[A-Z]\w+(\.dll)?|System\.Net\.Http\.Formatting\.dll)$")
 README = """The source of the homerun job image {version} for {arch}, in the same release.
 
 kernel/   Linux as published, the configuration that the image's kernel was built with,
@@ -316,7 +320,7 @@ def check(work):
         listed = dict(reversed(line.split()) for line in text(out, "build.sha256").splitlines())
     except (OSError, ValueError):
         die(f"build.sha256 is missing or damaged; run image/build.sh {ARCH}")
-    for name in ("vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"):
+    for name in ("vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "files.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"):
         path = os.path.join(out, name)
         if not os.path.exists(path) or sha(path) != listed.get(name):
             bad.append(f"{name} is missing or from another build")
@@ -332,6 +336,17 @@ def check(work):
     bad += [f"{name} is part of the build, but git does not track it" for name in sorted(now) if "build/" + name not in own]
     if f"image {v['IMAGE_VERSION']}." not in text(HERE, "SOURCES.md"):
         bad.append(f"SOURCES.md is not for image {v['IMAGE_VERSION']}")
+    files = text(out, "files.txt").splitlines()
+    if "usr/lib/ci-runners/agent" not in files:
+        bad.append("files.txt does not say what is in the image")
+    if any(map(RUNNER.match, files)):
+        bad.append("the image contains GitHub's runner, which must not be passed on; build it with image/build.sh --without-runner")
+    manifest = json.loads(text(out, "manifest.json"))
+    first = manifest.get("runner") or {}
+    if manifest.get("contract") != 2 or "runner_version" in manifest or type(first.get("size")) is not int or \
+            (first.get("version"), first.get("sha256")) != (v["RUNNER_VERSION"], v["RUNNER_SHA256_amd64"]):
+        bad.append(f"manifest.json does not name GitHub's runner {v['RUNNER_VERSION']} with its checksum, for machines to get; "
+                   "build the image with image/build.sh --without-runner")
     notices = dict(reversed(line.split()) for line in text(out, "licences.txt").splitlines())
     empty = hashlib.sha256(b"").hexdigest()
     bad += [f"the image lacks the notice {n}" for n in NOTICES if notices.get(n, empty) == empty]
@@ -341,7 +356,7 @@ def check(work):
         if os.path.exists(here) and n in notices and sha(here) != notices[n]:
             bad.append(f"the notice {n} in the image is another one than in this source")
     third = text(doc, "ci-runners/THIRD-PARTY.txt")
-    for name in ("RUNNER_VERSION", "GH_VERSION", "YQ_VERSION", *sorted(set(NOT_UBUNTU.values()))):
+    for name in ("GH_VERSION", "YQ_VERSION", *sorted(set(NOT_UBUNTU.values()))):
         if f"\n{name}={v[name]}\n" not in third:
             bad.append(f"THIRD-PARTY.txt is not for {name}={v[name]}; run image/notices.py")
 

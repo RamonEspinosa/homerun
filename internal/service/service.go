@@ -316,6 +316,7 @@ func Run(ctx context.Context, p config.Paths, open func() runner.Backend, log *s
 
 func (s *service) step(ctx context.Context) error {
 	s.watchNetwork()
+	s.watchPreparing()
 	if (s.recheck || s.d == nil) && !time.Now().Before(s.gateNext) {
 		s.lookOnline(ctx)
 	}
@@ -427,6 +428,18 @@ func (s *service) pause() {
 	if s.d != nil {
 		// Without anything to hold back, this only looks at the plan again.
 		s.d.Pause(s.recheck || s.updates != nil && s.updates.held)
+	}
+}
+
+// watchPreparing waits with the next check while the backend gets what it lacks, and makes
+// it as soon as that has ended, whatever came of it.
+func (s *service) watchPreparing() {
+	b, ok := s.backend.(runner.Preparer)
+	if !ok || !errors.Is(s.gate, runner.ErrPreparing) {
+		return
+	}
+	if s.gateNext = (time.Time{}); b.Preparing() {
+		s.gateNext = time.Now().Add(s.opts.GateWait)
 	}
 }
 

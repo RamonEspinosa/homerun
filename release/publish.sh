@@ -15,8 +15,9 @@
 # before release/index.json is signed, on another computer, and on the default
 # branch: see docs/signing.md.
 #
-# Build and test the image first: image/build.sh, image/test/run.sh. Then collect its
-# source: image/sources.py collect. An image is refused if any of that is missing.
+# Build and test the image first: image/build.sh --without-runner, image/test/run.sh.
+# Then collect its source: image/sources.py collect. An image is refused if any of that
+# is missing, or if GitHub's runner is in it.
 set -euo pipefail
 
 die() { printf 'publish: %s\n' "$*" >&2; exit 1; }
@@ -90,7 +91,7 @@ if [ -n "$arches" ]; then
   mkdir "$work/image"
   arch=$arches from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arches
   for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
-    [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh $arch"
+    [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh --without-runner $arch"
   done
   # No build and no sources.py may change these files until they are uploaded.
   exec 9>"$from/../../lock"
@@ -200,7 +201,7 @@ PY
 [ -z "$arches" ] || upload "$image_tag" "homerun job image $image_version" "$work/image" \
 "The virtual machine that jobs run in, for x86_64. \`homerun setup\` downloads it and checks it against the signed release/index.json.
 
-It is built from Ubuntu packages and from others. It is not made or endorsed by Canonical or Docker.
+It is built from Ubuntu packages and from others. It is not made or endorsed by Canonical or Docker. GitHub's runner is not in it: each machine gets that from GitHub, and checks it.
 
 Each part has its own licence: SOURCES.md says which, and THIRD-PARTY.txt has those of the parts of single programs. The complete source of the parts under the GPL and LGPL is in this release. To unpack it: \`cat sources-x86_64.tar.* | tar -x\`."
 

@@ -220,6 +220,12 @@ func setup(cmd *cobra.Command, p config.Paths, u *ui, f *credentialFlags, repos,
 		ready = u.installSystem(ctx, p)
 	}
 	u.say("")
+	if ready == nil && lacksRunner(p) || errors.Is(ready, errNoRunner) {
+		u.say("%s: this machine does not run jobs yet, because it could not get GitHub's runner.", u.bold("NOT YET"))
+		u.say("The reason is above, at Runner. All else works and stays. While the service runs, it tries")
+		u.say("again by itself and then takes jobs; `%s status` shows it.", app.Name)
+		return errSilent
+	}
 	if ready != nil {
 		if !errors.Is(ready, errSilent) {
 			u.fail("System", "%v", ready)

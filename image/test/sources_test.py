@@ -5,6 +5,7 @@ The archive is a small one of this test, signed with a key that exists only for 
 import hashlib
 import importlib.util
 import io
+import json
 import lzma
 import os
 import re
@@ -152,12 +153,16 @@ class SourcesTest(unittest.TestCase):
         for n in self.sources.NOTICES:
             path = os.path.join(doc, n)
             notices += f"{self.sources.sha(path) if os.path.exists(path) else sha(b'x')}  {n}\n"
-        files = {"vmlinux": "kernel", "rootfs.img": "disk", "kernel.config": "CONFIG_X=y", "packages.txt": "", "manifest.json": "{}",
+        files = {"vmlinux": "kernel", "rootfs.img": "disk", "kernel.config": "CONFIG_X=y", "packages.txt": "",
+                 "manifest.json": self.manifest(v), "files.txt": "etc/hostname\nusr/lib/ci-runners/agent\n",
                  "kernel.inputs": self.inputs(), "rootfs.inputs": self.inputs(), "licences.txt": notices,
                  "sources.txt": f"bash\t5.3-1\tbash\t5.3-1\t\t\ndocker-ce\t{v['DOCKER_CE_VERSION']}\tdocker-ce\t{v['DOCKER_CE_VERSION']}\t\t\n"
                                 "qemu-user\t1:10-1\tqemu\t1:10-1\tglibc (= 2.43-1), glib2.0 (= 2.88-1)\t\ntini-static\t0.19-6\ttini\t0.19-6\tglibc (= 2.43-1)\t\nlibc6\t2.43-2\tglibc\t2.43-2\t\t\n"}
         for name, text in files.items():
             self.leave(name, text)
+
+    def manifest(self, v, **other):
+        return json.dumps({"contract": 2, "runner": {"version": v["RUNNER_VERSION"], "size": 7, "sha256": v["RUNNER_SHA256_amd64"]}} | other)
 
     def inputs(self):
         return "".join(f"{s}  {n}\n" for n, s in self.sources.inputs().items())
@@ -380,6 +385,22 @@ class SourcesTest(unittest.TestCase):
         self.refused("lacks the notice ci-runners/THIRD-PARTY.txt")
         self.leave("licences.txt", re.sub(r"\S+(  qemu/copyright\n)", sha(b"") + r"\1", text))
         self.refused("lacks the notice qemu/copyright")
+
+    def test_githubs_runner_in_the_image(self):
+        self.collect()
+        agent = "usr/lib/ci-runners/agent\n"
+        for name in ("opt/actions-runner/run.sh", "opt/actions-runner/bin/Runner.Listener", "root/Runner.Worker.dll", "System.Net.Http.Formatting.dll"):
+            self.leave("files.txt", agent + name + "\n")
+            self.refused("contains GitHub's runner")
+        self.leave("files.txt", "")
+        self.refused("files.txt does not say")
+        self.leave("files.txt", agent + "usr/bin/Runner\nopt/actions-runner-notes\n")
+        self.sources.check(self.work)
+        v = self.archive.versions()
+        for wrong in ({"contract": 1}, {"runner": None}, {"runner_version": "2.1.0"}, {"runner": {"version": v["RUNNER_VERSION"], "size": 7, "sha256": "0" * 64}},
+                      {"runner": {"version": v["RUNNER_VERSION"], "sha256": v["RUNNER_SHA256_amd64"]}}):
+            self.leave("manifest.json", self.manifest(v, **wrong))
+            self.refused("does not name GitHub's runner")
 
     def test_notices_for_other_versions(self):
         self.collect()

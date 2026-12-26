@@ -27,6 +27,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/app"
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/disk"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
 )
@@ -62,8 +63,12 @@ type Updater struct {
 // About is what a program says about itself, with `about`. That it can say so
 // also shows that it starts on this machine and can read the settings.
 type About struct {
-	Version  string `json:"version"`
-	Contract int    `json:"contract"` // of the VM images it can use
+	Version string `json:"version"`
+	// Contract is the oldest version of the VM contract that it can use, and Newest the
+	// newest one. Programs up to v0.2.0 know only the first field, and take a program
+	// only if that is the version of the image they have.
+	Contract int `json:"contract"`
+	Newest   int `json:"newest_contract,omitempty"`
 	// Root says why it cannot work with the parts installed for root here.
 	Root string `json:"root,omitempty"`
 }
@@ -266,7 +271,7 @@ func (u *Updater) GetProgram(ctx context.Context) error {
 		}
 		return change(u.Paths, func(s *State) {
 			if s.Program != nil && s.Program.Version == p.Version {
-				s.Program.Ready, s.Program.Root, s.Program.Contract = true, a.Root, a.Contract
+				s.Program.Ready, s.Program.Root, s.Program.Contract, s.Program.Newest = true, a.Root, a.Contract, a.Newest
 			}
 		})
 	}))
@@ -350,11 +355,59 @@ func (s State) Usable() bool {
 		return false
 	}
 	m, _, _ := s.Image.Mine()
-	return m.Contract == image.Contract || s.Program != nil && s.Program.Ready && s.Program.Contract == m.Contract
+	return image.Speaks(m.Contract) || s.Program != nil && s.Program.Ready && s.Program.takes(m)
+}
+
+// lacksRunner reports whether no job could start with an image that is not installed yet:
+// it has no runner of GitHub inside, and none is here for it.
+func (u *Updater) lacksRunner(m image.Manifest) bool {
+	return m.Runner != nil && !ghrunner.Open(ghrunner.Dir(u.Paths)).Ready(*m.Runner)
+}
+
+// WantsRunner reports whether the newer image is here and only waits for its runner.
+func (u *Updater) WantsRunner(s State) bool {
+	if s.Image == nil || !s.Image.Ready {
+		return false
+	}
+	m, _, _ := s.Image.Mine()
+	return image.Speaks(m.Contract) && u.lacksRunner(m)
+}
+
+// GetRunner lets get have the runner for the newer image, whose folder it is told. Jobs
+// go on with the present image meanwhile. If get gives up, that version of the image is
+// not tried again by itself.
+func (u *Updater) GetRunner(get func(dir string) (giveUp bool, err error)) error {
+	return u.noted(Files(u.Paths, func() error {
+		s, err := Read(u.Paths)
+		if err != nil || !u.WantsRunner(s) {
+			return err
+		}
+		giveUp, err := get(u.next("image"))
+		if err == nil {
+			return nil
+		}
+		err = fmt.Errorf("VM image %s waits for GitHub's runner, and jobs go on with the one before: %w", s.Image.Version, err)
+		if !giveUp {
+			return err
+		}
+		// A look may have found another version meanwhile, which is not to blame.
+		tried, other := s.Image.Version, false
+		failed := change(u.Paths, func(s *State) {
+			s.Last, s.At = "VM image "+tried+" was not installed: "+err.Error(), time.Now()
+			s.Refused[key("image", tried)] = err.Error()
+			if other = s.Image != nil && s.Image.Version != tried; !other {
+				s.Image, s.Now = nil, false
+			}
+		})
+		if failed == nil && !other {
+			failed = os.RemoveAll(u.next("image"))
+		}
+		return errors.Join(err, failed)
+	}))
 }
 
 // Ready returns what can be switched to now, together. root allows a program
-// that needs changes by root.
+// that needs changes by root. An image has to wait until its runner is here.
 func (u *Updater) Ready(s State, root bool) (program, img bool) {
 	p := s.Program != nil && s.Program.Ready && (s.Program.Root == "" || root)
 	i := s.Image != nil && s.Image.Ready
@@ -362,13 +415,14 @@ func (u *Updater) Ready(s State, root bool) (program, img bool) {
 	var next image.Manifest
 	if i {
 		next, _, _ = s.Image.Mine()
+		i = !u.lacksRunner(next)
 	}
 	switch {
-	case p && i && s.Program.Contract == next.Contract:
+	case p && i && s.Program.takes(next):
 		return true, true
-	case p && (err != nil || s.Program.Contract == have.Contract):
+	case p && (err != nil || s.Program.takes(have)):
 		return true, false
-	case i && next.Contract == image.Contract:
+	case i && image.Speaks(next.Contract):
 		return false, true
 	}
 	return false, false

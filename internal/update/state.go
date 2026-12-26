@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
+	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
 )
 
@@ -54,8 +55,22 @@ type NextProgram struct {
 	Ready bool `json:"ready"` // downloaded, and tried by About
 	// Root says why the version needs changes that only root can make. It then
 	// waits for a person.
-	Root     string `json:"root,omitempty"`
-	Contract int    `json:"contract"`
+	Root string `json:"root,omitempty"`
+	// Contract and Newest are the oldest and the newest VM contract that it can use.
+	Contract int `json:"contract"`
+	Newest   int `json:"newest_contract,omitempty"`
+}
+
+// takes reports whether it can start VMs from an image.
+func (p *NextProgram) takes(m image.Manifest) bool {
+	return p.Contract <= m.Contract && m.Contract <= max(p.Contract, p.Newest)
+}
+
+// Waits reports whether an image has to wait for a program that is not here yet, or that
+// only a person can install.
+func (s State) Waits(m image.Manifest) bool {
+	p := s.Program
+	return !image.Speaks(m.Contract) && (p == nil || !p.Ready || p.Root != "" || !p.takes(m))
 }
 
 type NextImage struct {

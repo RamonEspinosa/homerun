@@ -96,6 +96,37 @@ class Agent(unittest.TestCase):
             with self.assertRaises(ValueError):
                 agent.check_runner(bad)
 
+    def test_a_job_does_not_start_without_a_runner(self):
+        said, states = [], []
+        start = {"type": "start", "jit_config": "x"}
+
+        class Channel:
+            open = lambda _, state: states.append(state)
+            set_state = lambda _, state: states.append(state)
+            receive = lambda *_: start
+        saved = agent.Channel, agent.has_runner, agent.power_off, agent.run_job, agent.use_runner
+        agent.Channel, agent.power_off, agent.open = Channel, lambda _: None, lambda *_: io.StringIO("v")
+        agent.run_job = lambda *_: said.append("job") or 0
+        agent.use_runner = lambda _: said.append("disk")
+        scratch, agent.Storage.use_scratch = agent.Storage.use_scratch, lambda _: None
+        folders, agent.Storage.make_folders = agent.Storage.make_folders, lambda *_: None
+        try:
+            for inside, disk, contract, want in ((True, False, 1, ["job"]), (True, True, 1, ["disk", "job"]),
+                                                 (False, True, 2, ["disk", "job"]), (False, False, 2, [])):
+                agent.has_runner = lambda: inside
+                start.pop("runner", None)
+                if disk:
+                    start["runner"] = {"device": "vdc", "size": 1}
+                said.clear(), states.clear()
+                agent.main()
+                self.assertEqual(said, want)
+                self.assertEqual(states[0]["contract"], contract)
+                self.assertEqual(states[-1]["type"], "finished" if want else "error")
+        finally:
+            agent.Channel, agent.has_runner, agent.power_off, agent.run_job, agent.use_runner = saved
+            agent.Storage.use_scratch, agent.Storage.make_folders = scratch, folders
+            del agent.open
+
     def test_the_vm_ends_once_the_host_heard(self):
         class Channel:
             connected = threading.Event()

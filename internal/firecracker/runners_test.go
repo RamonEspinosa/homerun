@@ -89,7 +89,7 @@ func keeping(t *testing.T, ready, try string, jobs func(*guest, request)) (rig, 
 	b := New(o)
 	b.proven = true
 	b.runnerTimes = runnerTimes{Step: 5 * time.Millisecond, Every: 20 * time.Millisecond, Retry: 20 * time.Millisecond, Hurry: 20 * time.Millisecond,
-		Settle: 3 * 24 * time.Hour, Patient: time.Hour, Leave: time.Hour, Report: 50 * time.Millisecond, Make: time.Minute}
+		Settle: 3 * 24 * time.Hour, Patient: time.Hour, Leave: time.Hour, Report: 50 * time.Millisecond, Make: time.Minute, First: time.Minute, Again: 20 * time.Millisecond}
 	b.latest = func(context.Context) (ghrunner.Release, error) {
 		g.asked.Add(1)
 		if g.fail.Load() {

@@ -129,7 +129,12 @@ func (r *repo) build(arch string) {
 	_, version, _ := strings.Cut(string(raw), "IMAGE_VERSION=")
 	version, _, _ = strings.Cut(version, "\n")
 	dir := filepath.Join(r.home, ".cache/homerun-build/out", arch)
-	m := image.Manifest{Contract: image.Contract, Arch: arch, ImageVersion: version, RunnerVersion: "2", BootArgs: "quiet", Files: map[string]image.File{}}
+	m := image.Manifest{Contract: 2, Arch: arch, ImageVersion: version, BootArgs: "quiet", Files: map[string]image.File{}}
+	pin := func(name string) string {
+		return string(regexp.MustCompile(`(?m)^` + name + `=(.*)$`).FindSubmatch(raw)[1])
+	}
+	m.Runner = &image.Runner{Version: pin("RUNNER_VERSION"), File: image.File{Size: 7, SHA256: pin("RUNNER_SHA256_amd64")}}
+	r.write(filepath.Join(dir, "files.txt"), "etc/hostname\nusr/lib/ci-runners/agent\n", 0o644)
 	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt"} {
 		r.write(filepath.Join(dir, f), f+arch, 0o644)
 		sum := sha256.Sum256([]byte(f + arch))
@@ -144,7 +149,7 @@ func (r *repo) build(arch string) {
 	r.write(filepath.Join(dir, "sources.txt"), "bash\t5-1\tbash\t5-1\t\t\nqemu-user\t1:9-1\tqemu\t1:9-1\tglibc (= 2-1), glib2.0 (= 3-1)\t\n"+
 		"tini-static\t4-1\ttini\t4-1\tglibc (= 2-1)\t\n", 0o644)
 	notices := ""
-	for _, f := range []string{"ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright", "actions-runner/copyright",
+	for _, f := range []string{"ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright",
 		"qemu/copyright", "qemu/COPYING", "qemu/COPYING.LIB", "qemu/copyright.libglib2.0-0t64", "qemu/copyright.libsysprof-capture-4-dev", "docker-init/copyright"} {
 		raw, err := os.ReadFile(filepath.Join(r.dir, "image/rootfs/usr/share/doc", f))
 		if err != nil {
@@ -163,7 +168,7 @@ func (r *repo) build(arch string) {
 // together says that the files of a build belong together.
 func (r *repo) together(dir string) {
 	list := ""
-	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"} {
+	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "files.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"} {
 		raw, _ := os.ReadFile(filepath.Join(dir, f))
 		list += sum(string(raw)) + "  " + f + "\n"
 	}
@@ -250,6 +255,30 @@ func TestImageNeedsItsSourcesAndNotices(t *testing.T) {
 	refused("another build")
 	r.together(r.built())
 	refused("lacks the notice yq/copyright")
+
+	// GitHub's runner must not be passed on, wherever it is in the image.
+	for _, f := range []string{"opt/actions-runner/run.sh", "opt/actions-runner/bin/System.Net.Http.Formatting.dll", "home/runner/bin/Runner.Listener",
+		"srv/System.Net.Http.Formatting.dll", "usr/share/doc/actions-runner/copyright"} {
+		r.build("x86_64")
+		r.write(filepath.Join(r.built(), "files.txt"), "usr/lib/ci-runners/agent\n"+f+"\n", 0o644)
+		r.together(r.built())
+		refused("the image contains GitHub's runner")
+	}
+	r.write(filepath.Join(r.built(), "files.txt"), "", 0o644)
+	r.together(r.built())
+	refused("files.txt does not say")
+	// Nor may the image name another one than the source does.
+	for _, change := range [][2]string{{`"contract":2`, `"contract":1`}, {`"runner":{`, `"other":{`}, {`"arch"`, `"runner_version":"2.1.0","arch"`}, {`"runner":{"version":"2`, `"runner":{"version":"3`}} {
+		r.build("x86_64")
+		path := filepath.Join(r.built(), "manifest.json")
+		manifest, _ := os.ReadFile(path)
+		if !strings.Contains(string(manifest), change[0]) {
+			t.Fatalf("%s has no %s", manifest, change[0])
+		}
+		r.write(path, strings.Replace(string(manifest), change[0], change[1], 1), 0o644)
+		r.together(r.built())
+		refused("does not name GitHub's runner")
+	}
 	if out, err := r.run("release/publish.sh", "--image", "arm64"); err == nil || !strings.Contains(out, "only an image for x86_64") {
 		t.Errorf("%v\n%s", err, out)
 	}
@@ -304,7 +333,7 @@ esac
 		t.Errorf("%+v", x.Program)
 	}
 	m, disks, ok := x.Image.Mine()
-	if ok != (image.Arch() == "x86_64") || ok && m.RunnerVersion != "2" {
+	if ok != (image.Arch() == "x86_64") || ok && (m.Runner == nil || m.RunnerVersion != "") {
 		t.Errorf("%+v", x.Image)
 	}
 	for tag, all := range map[string]map[string]release.File{x.Program.Tag: files, x.Image.Tag: disks} {

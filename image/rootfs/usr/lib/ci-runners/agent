@@ -10,13 +10,12 @@ import subprocess
 import threading
 import time
 
-CONTRACT = 1
 FEATURES = ["late_cache", "cache_base", "runner_disk"]  # Additions to the contract that this guest supports.
 PORT = 1024
 MAX_REQUEST = 1 << 20
 CACHE, BASE = "/dev/vdc", "/dev/vdd"
 OVERLAY = "ci-cache"  # The disk that joins a base and the changes to it.
-RUNNER = "/opt/actions-runner"
+RUNNER = "/opt/actions-runner"  # Empty in the published image: the host then brings the runner.
 WORK = RUNNER + "/_work"
 KEEP = WORK + "/_ci"
 # A newer runner than the one in this image, on a disk of its own, is put over it.
@@ -184,6 +183,10 @@ def check_runner(runner):
             and type(runner.get("size")) is int):
         raise ValueError("runner needs a device from vdc to vdf and a size in bytes")
     return runner
+
+
+def has_runner():
+    return os.path.exists(RUNNER + "/run.sh")
 
 
 def use_runner(runner):
@@ -457,7 +460,7 @@ def main():
     with open("/usr/lib/ci-runners/image-version") as f:
         version = f.read().strip()
     channel, storage = Channel(), Storage()
-    channel.open({"type": "ready", "contract": CONTRACT, "features": FEATURES, "image_version": version})
+    channel.open({"type": "ready", "contract": 1 if has_runner() else 2, "features": FEATURES, "image_version": version})
     request = channel.receive("start")
     try:
         kinds = [k for k in ("jit_config", "script") if isinstance(request.get(k), str) and request[k]]
@@ -472,6 +475,8 @@ def main():
             raise ValueError("late_cache and cache exclude each other")
         if runner:
             use_runner(runner)  # first: the job's files are mounted inside
+        elif "jit_config" in kinds and not has_runner():
+            raise ValueError("this image has no runner, so start must name the disk with one")
         state = storage.mount(cache, WORK) if cache else storage.use_scratch()
         if late:
             Hook(channel, storage)  # Docker starts once its disk is known.
