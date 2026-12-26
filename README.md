@@ -1,0 +1,80 @@
+# homerun
+
+`homerun` turns your Linux machine into a runner for the GitHub Actions jobs of your repos.
+
+## Why
+
+Private repos get [limited monthly Actions usage](https://docs.github.com/en/billing/concepts/product-billing/github-actions). CI-heavy projects use it up, then pay or stop.
+
+[GitHub doesn't charge for jobs on your own machine](https://docs.github.com/en/actions/concepts/billing-and-usage). But GitHub's own runner brings security risks: by default, jobs run directly on your machine, leave things behind, and can reach your home network. That is why `homerun` exists.
+
+## What you get
+
+- A fresh virtual machine (VM) for every job, deleted afterwards.
+- Cached packages and Docker layers, for faster later runs.
+
+## Is it for you?
+
+Yes, if:
+
+- you run into your Actions limit, or pay for CI on private repos
+- you have a Linux machine (Intel, AMD or ARM) that is mostly on and idle
+- you don't want other people's code, or your own dependencies, running directly on it
+
+If your repos are public, GitHub's standard runners are [free for you](https://docs.github.com/en/actions/concepts/billing-and-usage); `homerun` serves them only if you allow it with `homerun repo add owner/repo --public`: strangers' code can then run on your machine, [inside a VM](docs/guide.md#public-repos).
+
+## Quick start
+
+For Ubuntu or Debian, [explained in the guide](docs/guide.md#set-up).
+
+1. Install tools, then log out and in again:
+
+   ```sh
+   sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
+   sudo usermod -aG kvm "$USER"
+   ```
+
+2. Install `homerun`:
+
+   ```sh
+   git clone https://github.com/RamonEspinosa/homerun && cd homerun
+   ./install
+   ```
+
+3. Build the VM image, once (25 minutes to an hour). On Ubuntu, first run `sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0` ([why](#safety)).
+
+   ```sh
+   image/build.sh && image/test/run.sh
+   ```
+
+4. Set up. It should say `PASS`:
+
+   ```sh
+   ~/.local/bin/homerun setup
+   ```
+
+## Use it
+
+In each job, change one line:
+
+```yaml
+runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+```
+
+Then set the [Actions variable](docs/guide.md#move-a-project) `CI_RUNNER` to `ci-linux-x64`, or `ci-linux-arm64` on ARM. To go back, delete it. While your machine is off, jobs wait, and fail after 24 hours.
+
+Android, Windows, deploying at home: [what works and what doesn't](docs/guide.md#what-works).
+
+## Safety
+
+- Jobs are kept from your files and home network, with [known gaps](docs/network-block.md#what-it-does-not-prevent). A serious bug in Linux or Firecracker could let one out.
+- The `sysctl` line in step 3 turns off an Ubuntu protection against kernel attacks until a restart.
+- `homerun` installs its own signed updates. Trust its maintainer, or [turn them off](docs/guide.md#updates).
+
+## State
+
+Early. Tested on Linux (Intel/AMD and ARM), never on a Mac.
+
+[Guide](docs/guide.md) · [Issues](https://github.com/RamonEspinosa/homerun/issues) · [Security reports](SECURITY.md)
+
+[Apache License 2.0](LICENSE)

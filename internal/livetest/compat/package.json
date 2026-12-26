@@ -1,0 +1,5 @@
+{
+  "name": "compat",
+  "private": true,
+  "devDependencies": { "@playwright/test": "1.66.1" }
+}

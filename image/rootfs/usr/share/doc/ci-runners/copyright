@@ -1,0 +1,10 @@
+The files of this image that come from the homerun project, such as those in
+/usr/lib/ci-runners:
+
+Copyright the homerun authors
+
+Licensed under the Apache License, Version 2.0. The text is in
+/usr/share/common-licenses/Apache-2.0 and at
+https://www.apache.org/licenses/LICENSE-2.0
+
+Everything else in this image has a licence of its own.

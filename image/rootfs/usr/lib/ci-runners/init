@@ -1,0 +1,22 @@
+#!/bin/bash
+# First program in the VM: put a writable layer from the scratch disk over the
+# read-only root, then hand over to systemd. Any failure ends the VM, because
+# the kernel panics when this exits and "panic=1" powers it off.
+set -e
+export PATH=/usr/sbin:/usr/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs -o mode=755,nosuid,nodev tmpfs /run
+# The scratch disk never outlives the job, so skip everything about durability.
+mkfs.ext4 -q -F -m 0 -O ^has_journal -E lazy_itable_init=1,nodiscard /dev/vdb
+mount -o noatime,nobarrier /dev/vdb /.ci/scratch
+mkdir -p /.ci/scratch/upper /.ci/scratch/overlay-work /.ci/scratch/data
+mount -t overlay -o lowerdir=/,upperdir=/.ci/scratch/upper,workdir=/.ci/scratch/overlay-work overlay /.ci/root
+mount --move /.ci/scratch /.ci/root/.ci/scratch
+# The kernel saved the DNS servers from its ip= argument.
+grep ^nameserver /proc/net/pnp > /.ci/root/etc/resolv.conf 2>/dev/null || true
+# Make the overlay the real root, as switch_root does.
+for d in sys dev run proc; do mount -n --move /$d /.ci/root/$d; done
+cd /.ci/root
+mount -n --move . /
+exec chroot . /usr/lib/systemd/systemd

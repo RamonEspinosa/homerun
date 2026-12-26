@@ -1,0 +1,11 @@
+services:
+  server:
+    image: vm-test:latest
+    init: true # so that it stops at once
+    command: ["nc", "-lk", "-p", "8080", "-e", "cat", "/built"]
+  client:
+    image: vm-test:latest
+    init: true
+    depends_on: [server]
+    volumes: ["./:/work:ro"]
+    command: ["sh", "-c", "test -f /work/compose.yaml && for i in 1 2 3 4 5 6 7 8 9 10; do nc -w 2 server 8080 < /dev/null | grep 'built in run' && exit 0; sleep 1; done; exit 1"]

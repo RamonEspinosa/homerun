@@ -1,0 +1,17 @@
+[Unit]
+Description=ci-runners job agent
+# Without the agent the VM is useless: end it.
+FailureAction=reboot-force
+SuccessAction=reboot-force
+
+[Service]
+ExecStart=/usr/lib/ci-runners/agent
+OOMScoreAdjust=-900
+LimitNOFILE=1048576
+TasksMax=infinity
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/ttyS0
+
+[Install]
+WantedBy=multi-user.target

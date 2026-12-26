@@ -1,0 +1,27 @@
+#!/bin/bash
+# Process 1 of the build VM: run one build script as root, then stop the VM.
+# When this exits the kernel panics and "panic=1" ends the VM, so nothing else
+# is needed to shut down. The result is on the disk mounted at /out.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin HOME=/root LC_ALL=C.UTF-8 DEBIAN_FRONTEND=noninteractive
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t tmpfs tmpfs /run
+mount -t tmpfs tmpfs /tmp
+mkdir -p /dev/pts /dev/shm && mount -t devpts devpts /dev/pts
+[ -e /dev/fd ] || ln -s /proc/self/fd /dev/fd
+mount -o ro /dev/vdb /input
+mkdir -p /out && mount /dev/vdc /out
+grep ^nameserver /proc/net/pnp > /etc/resolv.conf
+. /input/build.env
+echo "build VM: $(date -u), kernel $(uname -r), $(nproc) CPUs"
+# Not inside "if": that would switch "set -e" off.
+( set -euo pipefail; . /input/common.sh; . "/input/$BUILD_SCRIPT" )
+result=$?
+# The verdict comes last: an output that could not be written fully is a failure.
+sync -f /out && umount /out || result=1
+if [ $result = 0 ]; then
+  echo "BUILD-VM: success"
+else
+  echo "BUILD-VM: failed"
+fi
+sleep 1  # let the serial console drain

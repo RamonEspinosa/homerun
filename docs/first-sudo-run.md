@@ -1,0 +1,56 @@
+# The first run on the Raspberry Pi
+
+About 10 minutes, at a moment when nobody at home needs the network.
+
+## If the home network misbehaves
+
+This takes everything back. It needs no internet and no DNS, and can be repeated:
+
+```sh
+sudo ~/.local/bin/homerun system remove && echo REMOVED
+```
+
+If it does not say `REMOVED`:
+
+```sh
+sudo systemctl disable homerun.service homerun-root.socket homerun-net.service; sudo reboot
+```
+
+No firewall rule of ours survives a restart by itself.
+
+## 1. Set up
+
+First do steps 1 to 3 of the [quick start](../README.md#quick-start), which end with a VM image. Then paste this into a terminal on the Pi, in the folder you cloned:
+
+```sh
+./install && ~/.local/bin/homerun setup
+```
+
+It asks for a GitHub token (it shows a link that creates the right one), for the repos to serve, and once for your sudo password. Everything else runs by itself: Firecracker, the network block, a test in a VM, and the boot service.
+
+The last lines say one of two things:
+
+- **`PASS`**: jobs cannot reach this Pi, the home network or Tailscale, and a small job of our own worked in a VM. It did not come from GitHub, so the first real job is still a test.
+- **`FAIL`**: the reason is above it, marked ✗. Setup has taken its changes to the system back, unless it says otherwise. Copy the output.
+
+To see every change first, without making any: `~/.local/bin/homerun setup --dry-run | less`, after `./install`.
+
+## 2. Look at the home
+
+Open a website on your phone, and whatever else this Pi serves at home. Open a new ssh or remote desktop connection to the Pi. If something is worse than before, use the command at the top.
+
+That is all. Jobs come only from workflows that ask for this machine; setup prints the line for that.
+
+## Later, when it suits everyone
+
+Restart the Pi with `sudo reboot`, repeat step 2, and run `~/.local/bin/homerun test`.
+
+To show that the test notices a missing block, run the following in the folder from step 1. For about a minute, the block is off for VMs that run only our own scripts. The last line should be `DRILL PASSED, for IPv4 and IPv6`; it says so if this machine has no IPv6 to test with.
+
+```sh
+sudo test/drill.sh "$HOME/.local/bin/homerun"
+```
+
+## What was tried
+
+One Raspberry Pi with Debian 12 runs real jobs this way, also after a restart, beside Docker and Tailscale. The rules were tested against imitations of Docker, Tailscale and a home router, too. Other devices and systems were not tried.

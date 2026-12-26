@@ -1,0 +1,494 @@
+#!/usr/bin/python3 -I
+"""Guest side of docs/vm-contract.md: take one job from the host, run it, power off."""
+import ctypes
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+
+CONTRACT = 1
+FEATURES = ["late_cache", "cache_base", "runner_disk"]  # Additions to the contract that this guest supports.
+PORT = 1024
+MAX_REQUEST = 1 << 20
+CACHE, BASE = "/dev/vdc", "/dev/vdd"
+OVERLAY = "ci-cache"  # The disk that joins a base and the changes to it.
+RUNNER = "/opt/actions-runner"
+WORK = RUNNER + "/_work"
+KEEP = WORK + "/_ci"
+# A newer runner than the one in this image, on a disk of its own, is put over it.
+# The runner writes into its own folder, and that goes to the scratch disk.
+RUNNER_DISK = "/run/ci-runners/runner"
+RUNNER_WRITES = "/.ci/scratch/runner"
+RUNNER_UID = 1001
+HOOK = "/usr/lib/ci-runners/job-started.sh"
+HOOK_SOCKET = "/run/ci-runners/job.sock"
+# A cache disk with less than this free starts afresh, or the job would run out
+# of space.
+MIN_FREE = 0.25
+# Longest time for each step after the job: the next one needs the slot.
+# The host ends the VM a minute after the job, and then keeps no cache.
+STOP_LIMIT = 20
+WRITE_LIMIT = 45
+# For the host to hear the last message.
+HEAR_LIMIT = 10
+# After this long, Docker counts as unable to work with what a cache holds.
+START_LIMIT = 120
+DOCKER_UNITS = ("docker.socket", "docker.service", "containerd.service")
+
+CACHE_FOLDERS = ("pnpm", "npm", "pip", "mise", "mise-cache", "playwright", "toolcache",
+                 "gradle", "android-sdk")
+BIND_MOUNTS = {"docker": "/var/lib/docker", "containerd": "/var/lib/containerd",
+               "toolcache": "/opt/hostedtoolcache"}
+# Docker's images and layers stay for the next job. These never do.
+DOCKER_LEFTOVERS = ("containers", "volumes", "network", "swarm", "plugins", "tmp")
+
+JOB_ENV = {
+    "HOME": "/home/runner", "USER": "runner", "LOGNAME": "runner", "SHELL": "/bin/bash",
+    "PATH": "/home/runner/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+    "LANG": "C.UTF-8", "DEBIAN_FRONTEND": "noninteractive", "ImageOS": "ubuntu26",
+    "RUNNER_TOOL_CACHE": "/opt/hostedtoolcache", "AGENT_TOOLSDIRECTORY": "/opt/hostedtoolcache",
+    "pnpm_config_store_dir": KEEP + "/pnpm", "npm_config_cache": KEEP + "/npm",
+    "PIP_CACHE_DIR": KEEP + "/pip", "MISE_DATA_DIR": KEEP + "/mise",
+    "MISE_CACHE_DIR": KEEP + "/mise-cache", "PLAYWRIGHT_BROWSERS_PATH": KEEP + "/playwright",
+    "GRADLE_USER_HOME": KEEP + "/gradle",
+    # Empty until a job fills it, as android-actions/setup-android does.
+    "ANDROID_HOME": KEEP + "/android-sdk", "ANDROID_SDK_ROOT": KEEP + "/android-sdk",
+}
+
+
+def run(*command, check=True, timeout=None):
+    """Run a command. Without check, one that takes too long counts as failed."""
+    try:
+        return subprocess.run(command, check=check, timeout=timeout, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
+    except subprocess.TimeoutExpired:
+        if check:
+            raise
+        return subprocess.CompletedProcess(command, 124, "")
+
+
+def attempt(*command, limit=STOP_LIMIT):
+    """Run a command that may fail, but not take long."""
+    return run(*command, check=False, timeout=limit)
+
+
+class Channel:
+    """The newest host connection. Every new one first hears the current state."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.connection = None
+        self.state = None
+        self.connected = threading.Event()
+        # The first message of each type counts, later ones are ignored.
+        self.messages = {}
+        self.arrived = {"start": threading.Event(), "cache": threading.Event()}
+        self.server = socket.socket(socket.AF_VSOCK)
+        self.server.bind((socket.VMADDR_CID_ANY, PORT))
+
+    def open(self, state):
+        self.state = state
+        self.server.listen(4)
+        threading.Thread(target=self._accept, daemon=True).start()
+
+    def receive(self, kind, timeout=None):
+        """Wait for the message of a type; None if it does not come in time."""
+        self.arrived[kind].wait(timeout)
+        return self.messages.get(kind)
+
+    def _accept(self):
+        while True:
+            connection, _ = self.server.accept()
+            with self.lock:
+                if self.connection:
+                    # Wakes the old reader, too.
+                    try:
+                        self.connection.shutdown(socket.SHUT_RDWR)
+                    except OSError:
+                        pass
+                self.connection = connection
+                self._write(self.state)
+                self.connected.set()
+            threading.Thread(target=self._read, args=(connection,), daemon=True).start()
+
+    def _read(self, connection):
+        with connection.makefile("rb") as lines:
+            try:
+                while line := lines.readline(MAX_REQUEST + 1):
+                    if len(line) > MAX_REQUEST:
+                        break
+                    message = json.loads(line)
+                    arrived = self.arrived.get(message.get("type"))
+                    if arrived and not arrived.is_set():
+                        self.messages[message["type"]] = message
+                        arrived.set()
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+        with self.lock:
+            if self.connection is connection:
+                self.connection = None
+                self.connected.clear()
+        connection.close()
+
+    def _write(self, message):
+        if self.connection:
+            try:
+                self.connection.sendall((json.dumps(message) + "\n").encode())
+            except OSError:
+                pass  # The reader notices and cleans up.
+
+    def set_state(self, state):
+        with self.lock:
+            self.state = state
+            self._write(state)
+
+    def log(self, data):
+        with self.lock:
+            self._write({"type": "log", "data": data})
+
+
+def check_cache(cache):
+    """Refuse a cache field that the contract does not allow."""
+    if cache is not None and not (
+            isinstance(cache, dict) and isinstance(cache.get("id"), str) and len(cache["id"]) <= 200
+            and type(cache.get("size")) is int and type(cache.get("base_size", 0)) is int):
+        raise ValueError("cache needs a text id and a size in bytes")
+    return cache
+
+
+def await_size(device, size):
+    """The host may have swapped a disk a moment ago: wait until it shows."""
+    deadline = time.monotonic() + 5
+    while True:
+        try:
+            with open(f"/sys/class/block/{os.path.basename(device)}/size") as f:
+                now = int(f.read()) * 512
+        except FileNotFoundError:
+            now = 0
+        if now == size:
+            run("blockdev", "--flushbufs", device, check=False)
+            return
+        if time.monotonic() > deadline:
+            raise ValueError(f"{device} has {now} bytes, not {size}")
+        time.sleep(0.02)
+
+
+def check_runner(runner):
+    """Refuse a runner field that the contract does not allow."""
+    if runner is not None and not (
+            isinstance(runner, dict) and re.fullmatch(r"vd[c-f]", str(runner.get("device")))
+            and type(runner.get("size")) is int):
+        raise ValueError("runner needs a device from vdc to vdf and a size in bytes")
+    return runner
+
+
+def use_runner(runner):
+    """Put the runner of a disk in the place of this image's. The host has checked the disk."""
+    device = "/dev/" + runner["device"]
+    await_size(device, runner["size"])
+    with open(f"/sys/class/block/{runner['device']}/ro") as f:
+        if f.read().strip() != "1":
+            raise ValueError(f"{device} must be read-only")
+    for path in (RUNNER_DISK, RUNNER_WRITES + "/upper", RUNNER_WRITES + "/work"):
+        os.makedirs(path)
+    os.chown(RUNNER_WRITES + "/upper", RUNNER_UID, RUNNER_UID)
+    run("mount", "-t", "erofs", "-o", "ro,nosuid,nodev", device, RUNNER_DISK)
+    run("mount", "-t", "overlay", "-o", f"lowerdir={RUNNER_DISK},upperdir={RUNNER_WRITES}/upper,"
+        f"workdir={RUNNER_WRITES}/work", "overlay", RUNNER)
+    os.makedirs(WORK, exist_ok=True)
+
+
+class Storage:
+    """Where the job's files live.
+
+    The cache disk holds the workspace and, beside it in _ci, everything that
+    persists: pnpm and others can only hard-link within a single mount. It is
+    mounted at _work, or at _work/<repo> if it came after the runner had filled
+    _work. Without a cache disk, all of it is on the scratch disk.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.cache = None  # As the host described it, once it is mounted.
+        self.where = WORK
+        self.overlay = False
+        self.docker = False
+
+    def use_scratch(self):
+        run("mount", "--bind", "/.ci/scratch/data", WORK)
+        os.chown(WORK, RUNNER_UID, RUNNER_UID)
+
+    def mount(self, cache, where):
+        """Mount the cache disk; return its state. Its content is untrusted."""
+        await_size(CACHE, cache["size"])
+        device = CACHE
+        if cache.get("base_size"):
+            await_size(BASE, cache["base_size"])
+            # Reads come from the base, which is read-only; writes go to CACHE.
+            run("dmsetup", "create", OVERLAY, "--noudevrules", "--noudevsync", "--table",
+                f"0 {cache['base_size'] // 512} snapshot {BASE} {CACHE} P 8")
+            self.overlay = True
+            # Without udev rules nothing makes /dev/mapper/...; the kernel's own name is there.
+            device = "/dev/" + run("dmsetup", "info", "-c", "--noheadings", "-o", "blkdevname", OVERLAY).stdout.strip()
+        with open(device, "rb") as f:
+            blank = not any(f.read(1 << 20))
+        # 0: clean, 1: repaired.
+        if not blank and run("e2fsck", "-p", device, check=False, timeout=60).returncode in (0, 1):
+            try:
+                run("mount", "-o", "noatime", device, where)
+                self.tidy(where)
+                space = os.statvfs(where)
+                if min(space.f_bavail / space.f_blocks, space.f_ffree / space.f_files) >= MIN_FREE:
+                    self.cache, self.where = cache, where
+                    return "warm"
+                print("the cache disk is nearly full", flush=True)
+            except (OSError, subprocess.SubprocessError) as error:
+                print(f"the cache disk cannot be used: {error}", flush=True)
+            run("umount", "--recursive", where, check=False)
+        run("mkfs.ext4", "-q", "-F", "-m", "0", "-O", "^has_journal", "-E", "lazy_itable_init=1,nodiscard", device)
+        run("mount", "-o", "noatime", device, where)
+        self.tidy(where)
+        self.cache, self.where = cache, where
+        return "new" if blank else "reset"
+
+    def tidy(self, where):
+        """Keep nothing of the last job but its caches."""
+        def delete(path):
+            if os.path.isdir(path) and not os.path.islink(path):
+                shutil.rmtree(path)
+            elif os.path.lexists(path):
+                os.unlink(path)
+        os.chown(where, RUNNER_UID, RUNNER_UID)
+        for name in os.listdir(where):
+            if name not in ("_ci", "lost+found"):
+                delete(f"{where}/{name}")
+        for name in DOCKER_LEFTOVERS:
+            delete(f"{where}/_ci/docker/{name}")
+        self.make_folders(where)
+
+    def make_folders(self, where):
+        for name in (*CACHE_FOLDERS, *BIND_MOUNTS):
+            path = f"{where}/_ci/{name}"
+            os.makedirs(path, exist_ok=True)
+            if name in CACHE_FOLDERS:
+                os.chown(path, RUNNER_UID, RUNNER_UID)
+
+    def start_docker(self):
+        for name, target in BIND_MOUNTS.items():
+            os.makedirs(target, exist_ok=True)
+            run("mount", "--bind", f"{self.where}/_ci/{name}", target)
+        self.docker = True
+        if self.cache:
+            if attempt("systemctl", "start", "docker.service", limit=START_LIMIT).returncode == 0:
+                return
+            # Otherwise every later job of this repo would fail as well.
+            print("Docker does not start with its cached data, so that is deleted", flush=True)
+            self.halt_docker()
+            for name in ("docker", "containerd"):
+                run("find", BIND_MOUNTS[name], "-mindepth", "1", "-delete")
+            run("systemctl", "reset-failed", *DOCKER_UNITS, check=False)
+        run("systemctl", "start", "docker.service")
+
+    def stop_docker(self):
+        """Remove what must not stay, and stop. False if Docker had to be killed."""
+        for listing, removal in ((("ps", "-aq"), ("rm", "--force", "--volumes")),
+                                 (("volume", "ls", "-q"), ("volume", "rm", "--force"))):
+            names = attempt("docker", *listing)
+            if names.returncode == 0 and names.stdout.split():
+                attempt("docker", *removal, *names.stdout.split())
+        return self.halt_docker()
+
+    def halt_docker(self):
+        if attempt("systemctl", "stop", *DOCKER_UNITS).returncode == 0:
+            return True
+        attempt("systemctl", "kill", "--signal=KILL", *DOCKER_UNITS)
+        return False
+
+    def release(self):
+        """Stop everything that writes, then unmount. True if the cache disk is clean."""
+        with self.lock:
+            if not self.cache:
+                return False  # Everything here is deleted with the VM.
+            os.chdir("/")
+            clean = self.stop_docker() if self.docker else True
+            # Now, so that the next job need not wait for it. What this leaves
+            # behind, tidy removes then.
+            attempt("find", self.where, "-mindepth", "1", "-maxdepth", "1", "!", "-name", "_ci",
+                    "!", "-name", "lost+found", "-exec", "rm", "-rf", "--one-file-system", "{}", "+")
+            # Unlike an unmount, this reports a failed write.
+            clean = attempt("sync", "-f", self.where, limit=WRITE_LIMIT).returncode == 0 and clean
+            # A job may have mounted more below, or stacked mounts.
+            for target in (*BIND_MOUNTS.values(), self.where):
+                if os.path.ismount(target):
+                    clean = attempt("umount", "--recursive", target, limit=WRITE_LIMIT).returncode == 0 and clean
+            if self.overlay:
+                # "Invalid" or "Overflow" here means that changes were lost.
+                status = attempt("dmsetup", "status", OVERLAY).stdout
+                clean = re.fullmatch(r"0 \d+ snapshot \d+/\d+ \d+\s*", status) is not None and clean
+                clean = attempt("dmsetup", "remove", "--noudevrules", "--noudevsync", "--retry",
+                                OVERLAY).returncode == 0 and clean
+            try:
+                with open(CACHE, "rb") as f:
+                    os.fsync(f.fileno())
+            except OSError:
+                clean = False
+            return clean
+
+
+class Hook:
+    """Waits for the runner's job-started hook, then asks the host for the job's cache."""
+
+    def __init__(self, channel, storage):
+        self.channel, self.storage = channel, storage
+        os.makedirs(os.path.dirname(HOOK_SOCKET), exist_ok=True)
+        self.server = socket.socket(socket.AF_UNIX)
+        self.server.bind(HOOK_SOCKET)
+        os.chown(HOOK_SOCKET, RUNNER_UID, RUNNER_UID)
+        self.server.listen(1)
+        threading.Thread(target=self._serve, daemon=True).start()
+
+    def _serve(self):
+        connection, _ = self.server.accept()
+        self.server.close()  # Once per VM.
+        with connection, connection.makefile("rw", encoding="utf-8", errors="replace") as stream:
+            try:
+                answer = {"ok": True, "text": self._attach(json.loads(stream.readline(1 << 16)))}
+            except Exception as error:
+                answer = {"ok": False, "text": f"{error} {getattr(error, 'output', None) or ''}"[:2000]}
+            try:
+                stream.write(json.dumps(answer) + "\n")
+                stream.flush()
+            except OSError:
+                pass
+
+    def _attach(self, job):
+        storage = self.storage
+        with storage.lock:
+            self.channel.set_state({"type": "job_started", "workflow": str(job.get("workflow"))[:500],
+                                    "job": str(job.get("job"))[:500]})
+            message = self.channel.receive("cache", 60) or {}
+            state, text = None, "no cache for this job"
+            # The workspace is _work/<repo>/<repo>.
+            workspace = os.path.normpath(str(job.get("workspace")))
+            where = os.path.dirname(workspace)
+            try:
+                cache = check_cache(message.get("cache"))
+                if cache:
+                    if os.path.dirname(where) != WORK or where == KEEP:
+                        raise ValueError(f"unexpected workspace {workspace}")
+                    state = storage.mount(cache, where)
+                    text = {"warm": "found the cache of an earlier run", "new": "this job has no cache yet",
+                            "reset": "the cache was full or damaged, so it starts afresh"}[state]
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                # A cache is never worth a failed job.
+                print(f"going on without a cache: {error} {getattr(error, 'output', None) or ''}", flush=True)
+                text = "the cache could not be used"
+                while os.path.ismount(where) and attempt("umount", "--recursive", where).returncode == 0:
+                    pass
+            if storage.cache:
+                os.makedirs(workspace, exist_ok=True)
+                os.chown(workspace, RUNNER_UID, RUNNER_UID)
+                os.symlink(where + "/_ci", KEEP)
+            else:
+                storage.make_folders(WORK)
+            storage.start_docker()
+            self.channel.set_state({"type": "cache_mounted",
+                                    "cache": storage.cache and {"id": storage.cache["id"], "state": state}})
+            return text
+
+
+def run_job(channel, request, late):
+    env = dict(JOB_ENV)
+    if late:
+        env["ACTIONS_RUNNER_HOOK_JOB_STARTED"] = HOOK
+    env.update({str(k): str(v) for k, v in (request.get("env") or {}).items()})
+    if "script" in request:
+        command, cwd = ["bash", "-c", request["script"]], WORK
+    else:
+        # Read by the runner and removed from its environment; not visible in "ps".
+        env["ACTIONS_RUNNER_INPUT_JITCONFIG"] = request["jit_config"]
+        env["ACTIONS_RUNNER_RETURN_VERSION_DEPRECATED_EXIT_CODE"] = "1"
+        command, cwd = ["./run.sh"], RUNNER
+    # A scope of its own, so that leftover processes can be stopped with it.
+    process = subprocess.Popen(
+        ["systemd-run", "--scope", "--quiet", "--collect", "--unit=ci-job",
+         "--expand-environment=no", "--property=TasksMax=infinity", "--",
+         "setpriv", "--reuid=runner", "--regid=runner", "--init-groups", "--",
+         "choom", "-n", "0", "--", *command],
+        env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+
+    def forward():
+        while data := os.read(process.stdout.fileno(), 8192):
+            text = data.decode("utf-8", "replace")
+            if "script" in request:
+                channel.log(text)
+            else:
+                print(text, end="", flush=True)  # Serial console, for people.
+
+    reader = threading.Thread(target=forward, daemon=True)
+    reader.start()
+    code = process.wait()
+    # A background process may still hold the pipe open: stop it first.
+    attempt("systemctl", "kill", "--signal=KILL", "ci-job.scope")
+    reader.join(5)
+    return code
+
+
+def power_off(channel):
+    # Give a reconnecting host a moment to hear the result.
+    channel.connected.wait(10)
+    # It hangs up once it has. A busy host can take longer than a moment, and a VM
+    # that is gone before counts as failed.
+    deadline = time.monotonic() + HEAR_LIMIT
+    while channel.connected.is_set() and time.monotonic() < deadline:
+        time.sleep(0.02)
+    # Everything worth keeping was written out by release. "Reboot" is what ends
+    # a Firecracker VM on both architectures. systemctl would first write out the
+    # scratch disk, which is deleted next: that took over 30 seconds on an SD card.
+    ctypes.CDLL(None).reboot(0x01234567)  # RB_AUTOBOOT
+    run("systemctl", "reboot", "--force", "--force", check=False)  # only if that failed
+
+
+def main():
+    with open("/usr/lib/ci-runners/image-version") as f:
+        version = f.read().strip()
+    channel, storage = Channel(), Storage()
+    channel.open({"type": "ready", "contract": CONTRACT, "features": FEATURES, "image_version": version})
+    request = channel.receive("start")
+    try:
+        kinds = [k for k in ("jit_config", "script") if isinstance(request.get(k), str) and request[k]]
+        if len(kinds) != 1:
+            raise ValueError("start needs exactly one of jit_config and script")
+        if not isinstance(request.get("env") or {}, dict):
+            raise ValueError("env must be an object")
+        cache = check_cache(request.get("cache"))
+        runner = check_runner(request.get("runner"))
+        late = request.get("late_cache") is True
+        if late and cache:
+            raise ValueError("late_cache and cache exclude each other")
+        if runner:
+            use_runner(runner)  # first: the job's files are mounted inside
+        state = storage.mount(cache, WORK) if cache else storage.use_scratch()
+        if late:
+            Hook(channel, storage)  # Docker starts once its disk is known.
+        else:
+            storage.make_folders(WORK)
+            storage.start_docker()
+        channel.set_state({"type": "running", "cache": cache and {"id": cache["id"], "state": state}})
+        code = run_job(channel, request, late)
+        clean = storage.release()
+        channel.set_state({"type": "finished", "exit_code": code,
+                           "cache": storage.cache and {"id": storage.cache["id"], "clean": clean}})
+    except subprocess.CalledProcessError as error:
+        channel.set_state({"type": "error", "message": f"{error}: {error.output}"[:4000]})
+    except Exception as error:
+        channel.set_state({"type": "error", "message": f"{type(error).__name__}: {error}"[:4000]})
+    power_off(channel)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,182 @@
+#!/bin/sh
+# Lets jobs write to a USB drive instead of the disk that this machine starts from.
+# docs/other-drive.md explains it.
+#
+#   ./use-drive                  shows the drives
+#   sudo ./use-drive /dev/NAME   ERASES that drive and uses it
+#   sudo ./use-drive back        uses the system's own disk again
+set -eu
+
+where=/var/lib/homerun
+marker=$where/drive-missing # on the system's disk, so it is seen only without the drive
+unit=homerun-drive.service
+units=/etc/systemd/system
+trial=/run/homerun-drive-test
+rule=/etc/udev/rules.d/80-homerun-drive.rules
+by=/dev/homerun-drive # made by that rule
+
+die() { printf 'use-drive: %s\n' "$*" >&2; exit 1; }
+
+# check refuses everything but a whole USB drive that nothing uses. The system's
+# own disk always fails this: it is in use, and an SD card is not on USB.
+check() {
+  type=$(lsblk -dnro TYPE "$1") || die "$1 is not a drive. Run ./use-drive to see their names"
+  [ "$type" = disk ] || die "$1 is only a part of a drive; name the whole drive"
+  bus=$(lsblk -dnro TRAN "$1")
+  [ "$bus" = usb ] || die "$1 is not a USB drive, so it stays as it is"
+  mounted=$(lsblk -nro MOUNTPOINTS "$1") || die "cannot tell whether $1 is in use"
+  mounted=$(printf %s "$mounted" | tr -d '\n ')
+  [ -z "$mounted" ] || die "$1 is in use ($mounted). Eject it in the file manager, but leave it connected. If jobs use it now: sudo ./use-drive back"
+  parts=$(lsblk -nro TYPE "$1" | sort -u | tr '\n' ' ')
+  case "$parts" in 'disk '|'disk part ') ;; *) die "$1 belongs to a volume or an encrypted disk ($parts)" ;; esac
+}
+
+describe() { lsblk -o NAME,SIZE,VENDOR,MODEL,SERIAL,FSTYPE,LABEL "$1"; }
+
+# stop ends the service and the VM that waits for a job, but no job.
+stop() {
+  systemctl stop homerun.service
+  vms=$(systemctl list-units --plain --no-legend --state=active,activating,deactivating 'homerun-vm-*.service')
+  if [ -n "$vms" ]; then
+    systemctl start homerun.service
+    die "a job is running, so nothing was changed. Try again when \`homerun status\` shows 0 slots in use"
+  fi
+}
+
+# leave takes a drive out of use. It also works when the drive is gone.
+leave() {
+  if [ -e "$units/$unit" ]; then systemctl disable --now "$unit"; fi
+  if mountpoint -q "$where"; then die "$where is still mounted; restart this machine and try again"; fi
+  rm -f "$units/$unit" "$rule" "$marker"
+  systemctl daemon-reload
+}
+
+unfinished() {
+  code=$?
+  if mountpoint -q "$trial"; then umount --lazy "$trial"; fi
+  if [ -d "$trial" ]; then rmdir "$trial"; fi
+  [ "$code" = 0 ] || printf '\nNot finished, and no job runs now. Try again, or go on without the drive:\n  sudo ./use-drive back; homerun setup\n' >&2
+}
+
+if [ $# = 0 ]; then
+  lsblk -d -o NAME,SIZE,TRAN,VENDOR,MODEL
+  printf '\nOnly drives with "usb" can be used. To ERASE one and use it: sudo ./use-drive /dev/NAME\n'
+  exit
+fi
+[ $# = 1 ] || die "give one drive, such as /dev/sda, or: back"
+[ "$(id -u)" = 0 ] || die "run this with sudo"
+
+if [ "$1" = back ]; then
+  [ -e "$units/$unit" ] || [ -e "$marker" ] || [ -e "$rule" ] || die "no drive is in use, so there is nothing to go back from"
+  stop
+  trap unfinished EXIT
+  leave
+  printf 'The drive is out of use and can be unplugged. Now run:\n\n  homerun setup\n'
+  exit
+fi
+
+uid=$(id -u "${SUDO_USER:-root}")
+[ "$uid" != 0 ] || die "run this with sudo from your normal account"
+program=$(sed -n 's/^ExecStart="\(.*\)" service$/\1/p' "$units/homerun.service" 2>/dev/null) || true
+[ -n "$program" ] || die "run \`homerun setup\` first"
+grep -q drive-missing "$program" || die "this homerun is too old to notice a missing drive; run ./install first"
+
+drive=$(readlink -f "$1")
+check "$drive"
+serial=$(udevadm info --query=property --name="$drive" | sed -n 's/^ID_SERIAL=//p')
+case "$serial" in ''|*[!A-Za-z0-9._:+=@-]*) die "cannot tell $drive from other drives (serial number \"$serial\")" ;; esac
+seen=$(describe "$drive")
+name=${drive#/dev/}
+printf '%s\n\nEVERYTHING on this drive will be erased, for good.\nIf it is the right one, type: erase %s\n> ' "$seen" "$name"
+read -r answer || answer=
+[ "$answer" = "erase $name" ] || die "nothing was changed"
+
+stop
+trap unfinished EXIT
+trap 'exit 1' INT TERM HUP
+leave
+uuid=$(cat /proc/sys/kernel/random/uuid)
+# Root trusts what is on the drive. Without the first line, desktop programs could
+# mount it, and let any user format it: IGNORE only hides it, SYSTEM makes them ask
+# for a password. The second gives it a name that no other device can get: a user
+# may attach a file as a drive, with any UUID in it, but not with a serial number.
+{
+  printf 'SUBSYSTEM=="block", ENV{ID_SERIAL}=="%s", ENV{UDISKS_IGNORE}="1", ENV{UDISKS_SYSTEM}="1"\n' "$serial"
+  printf 'SUBSYSTEM=="block", ENV{ID_SERIAL}=="%s", ENV{ID_FS_UUID}=="%s", SYMLINK+="%s"\n' "$serial" "$uuid" "${by#/dev/}"
+} >"$rule"
+udevadm control --reload
+udevadm trigger --action=change --settle "$drive"
+# The name could mean another drive by now.
+check "$drive"
+[ "$(describe "$drive")" = "$seen" ] || die "$drive changed meanwhile; nothing was erased"
+
+echo "Formatting; this can take some minutes"
+wipefs --all --quiet "$drive"
+# There will be few and large files. All is written now, not later beside jobs.
+mkfs.ext4 -q -U "$uuid" -L homerun -T largefile -m 1 -E lazy_itable_init=0,lazy_journal_init=0 "$drive"
+udevadm trigger --action=change --settle "$drive"
+udevadm info --query=symlink --name="$drive" | tr ' ' '\n' | grep -qxF "${by#/dev/}" || die "the system does not recognize the new drive, so $by is missing"
+
+printf '\nTesting the drive for 10 minutes with more than jobs do. Do not unplug it\n'
+options=nosuid,noatime,errors=remount-ro
+mkdir -p "$trial"
+mount -t ext4 -o "$options" "$by" "$trial"
+# Not the top folder: root uses what lies there.
+mkdir "$trial/test"
+chown "$uid" "$trial/test"
+passed=yes
+setpriv --reuid="$uid" --regid="$uid" --clear-groups "$program" drive-test --minutes 10 "$trial/test" || passed=
+# After a failure, waiting for the drive could take for ever.
+if [ "$passed" ]; then
+  rm -rf "$trial/test"
+  umount "$trial"
+  rmdir "$trial"
+fi
+[ "$passed" ] || die "THE DRIVE FAILED THE TEST, so jobs will not use it. Usually it gets too little power, or its USB case is bad. See docs/other-drive.md"
+
+device=$(systemd-escape --path --suffix=device "$by")
+# Only the drive itself starts this, so that a boot never waits for it. When the
+# drive goes, so does the mount, and the marker below it shows.
+#
+# Many USB bridges say that data is on the disk when it is not. So what may have
+# been damaged by a power cut is deleted: only caches and a copy of the image. The
+# file "unclean" is there from each mount until a proper end. That is done as
+# the user, because root must not follow what a user can change, and before the
+# service can see the drive.
+aside=/run/homerun-drive
+cat >"$units/$unit" <<UNIT
+[Unit]
+Description=homerun: the drive that jobs write to
+BindsTo=$device
+After=$device
+Before=homerun.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+RuntimeDirectory=homerun-drive
+ExecStart=/bin/sh -c '/usr/sbin/e2fsck -p $by || [ \$\$? = 1 ]'
+ExecStart=/usr/bin/mount -t ext4 -o $options $by $aside
+ExecStart=/bin/sh -ec 'cd $aside; if [ -e unclean ] && [ -d images ]; then setpriv --reuid=$uid --regid=$uid --clear-groups find images -mindepth 1 -delete; fi; touch unclean; sync -f unclean'
+ExecStart=/usr/bin/mount -t ext4 -o $options $by $where
+ExecStart=/usr/bin/umount $aside
+TimeoutStopSec=30
+# A dead drive can hold these for long. Lazy, or its mount would stay for ever.
+ExecStop=-/usr/bin/systemctl stop homerun-vm-*.service
+ExecStop=-/bin/sh -ec 'cd $where; sync -f .; sleep 3; rm -f unclean'
+ExecStopPost=-/usr/bin/umount --lazy $where
+ExecStopPost=-/bin/sh -c 'if mountpoint -q $aside; then umount --lazy $aside; fi'
+
+[Install]
+WantedBy=$device
+UNIT
+
+# The next setup makes these folders again, on the drive.
+find "$where" -xdev -mindepth 1 -delete
+echo "The drive for homerun is not mounted here. See docs/other-drive.md" >"$marker"
+systemctl daemon-reload
+systemctl enable --now "$unit"
+if ! mountpoint -q "$where"; then die "the drive was not mounted; see: systemctl status $unit"; fi
+mkdir -p "$where/images"
+chown "$uid" "$where/images" # its place decides where caches go, also before setup
+printf '\nThe drive is in place. Now run:\n\n  homerun setup\n'

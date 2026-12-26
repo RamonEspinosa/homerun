@@ -1,0 +1,5 @@
+# Who may sign release/index.json: one public line per signer, as
+# `release/sign.sh create` writes it. This file is compiled into the program, and
+# ssh-keygen can read it, too. Without a line, no release is ever taken.
+# Two signers, kept in different places: see docs/signing.md.
+homerun-release ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINyz2cni0GOzaJ2gXk8sVufRzea0sCmdtJr1/DyBERiR

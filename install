@@ -1,0 +1,168 @@
+#!/bin/sh
+# Builds the program from this source and puts it on your PATH. It asks nothing and
+# needs no sudo; everything else is in the program itself.
+#
+#   ./install [--source]    --source changes nothing any more
+#
+# It never downloads a published program: a shell script cannot check a signature
+# and the age of a list on every system. `<name> update` does.
+#
+# <NAME>_BIN_DIR sets the folder (default ~/.local/bin). MISE_INSTALL_PATH says
+# where mise is, or goes if it is missing (default ~/.local/bin/mise).
+set -eu
+
+MISE_VERSION=v2026.12.16
+
+die() { printf 'install: %s\n' "$*" >&2; exit 1; }
+
+repo=$(cd "$(dirname "$0")" && pwd)
+cd "$repo"
+name=$(sed -n 's/^const Name = "\(.*\)"$/\1/p' internal/app/app.go)
+[ -n "$name" ] || die "cannot read the program's name from internal/app/app.go"
+eval "bin_dir=\${$(printf %s "$name" | tr '[:lower:]' '[:upper:]')_BIN_DIR:-\$HOME/.local/bin}"
+
+case "${1:-}" in
+  ''|--source) ;; # versions before call it with --source
+  *) die "unknown argument $1; the only one is --source" ;;
+esac
+
+[ "$(id -u)" != 0 ] || die "run this as your normal user, without sudo. If there is only root, make one:
+  adduser NAME && usermod -aG sudo NAME
+Then log in as NAME"
+
+case "$(uname -s)-$(uname -m)" in
+  Linux-aarch64|Linux-arm64)
+    platform=linux-arm64 sum=884853a17131ca2ea2de6c418d5ac1c7307ac298203d18cb2e3444226ea297fc ;;
+  Linux-x86_64)
+    platform=linux-x64 sum=93ceecf987ea3d09a4fc609ffca05e1d9ec2e368f2e6615c85003d9cb1bdc041 ;;
+  Darwin-arm64)
+    platform=macos-arm64 sum=3ec9e272d3ece7deaa1170ffd962bea577cd5ed48ee26dcc1b7f7e821549824b ;;
+  Darwin-x86_64)
+    platform=macos-x64 sum=934b31d4a875680fc4e1c5fb18b7328912c37f96e91473371e51a1f7bf0a9494 ;;
+  *) die "$(uname -s) on $(uname -m) is not supported; use Linux or macOS on ARM or x86, 64-bit" ;;
+esac
+
+sha256() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1
+}
+
+for tool in curl tar git; do
+  command -v "$tool" >/dev/null 2>&1 || die "'$tool' is missing; install it with your package manager, then run ./install again"
+done
+
+# Where this source comes from, and whether it is what is published there: then
+# nobody's own changes are lost when an update replaces the program.
+origin=$(git remote get-url origin 2>/dev/null || true)
+origin=$(printf %s "$origin" | sed -E 's#^(https?://([^@/]*@)?github\.com/|git@github\.com:|ssh://git@github\.com/)##; s#\.git/?$##')
+if ! printf %s "$origin" | grep -Eq '^[A-Za-z0-9_-]+/[A-Za-z0-9._-]+$'; then origin=; fi
+published=
+if [ -n "$origin" ] && [ -z "$(git status --porcelain -- cmd internal go.mod go.sum 2>/dev/null || echo unknown)" ]; then
+  for branch in HEAD main; do
+    if git merge-base --is-ancestor HEAD "refs/remotes/origin/$branch" 2>/dev/null; then published=1; fi
+  done
+fi
+
+# The pinned Go, if this machine has it: on the PATH, or where this project's
+# development keeps it, together with the downloads and builds of before.
+version=$(sed -n 's/^go = "\(.*\)"$/\1/p' mise.toml)
+kept=$HOME/.cache/homerun-go
+go=
+for g in "$(command -v go 2>/dev/null || true)" "$kept/mise/installs/go/$version/bin/go"; do
+  if [ -x "$g" ] && [ "$(GOTOOLCHAIN=local "$g" env GOVERSION 2>/dev/null)" = "go$version" ]; then
+    go=$g
+    break
+  fi
+done
+case "$go" in
+  "$kept"/*) export GOPATH="$kept/gopath" GOCACHE="$kept/gocache" ;;
+esac
+
+if [ -n "$go" ]; then
+  echo "Using Go $version from $go"
+  go() { GOTOOLCHAIN=local "$go" "$@"; }
+else
+  # mise brings the pinned Go.
+  mise=${MISE_INSTALL_PATH:-}
+  if [ -z "$mise" ]; then
+    mise=$(command -v mise 2>/dev/null) || mise=$HOME/.local/bin/mise
+  fi
+  if [ ! -x "$mise" ]; then
+    echo "Installing mise $MISE_VERSION"
+    tmp=$(mktemp -d)
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL --proto '=https' --retry 3 -o "$tmp/mise.tar.gz" \
+      "https://github.com/jdx/mise/releases/download/$MISE_VERSION/mise-$MISE_VERSION-$platform.tar.gz" ||
+      die "could not download mise; check the internet connection and run ./install again"
+    [ "$(sha256 "$tmp/mise.tar.gz")" = "$sum" ] || die "the mise download is damaged or was tampered with; nothing was installed"
+    tar -xzf "$tmp/mise.tar.gz" -C "$tmp" mise/bin/mise
+    mkdir -p "$(dirname "$mise")"
+    mv "$tmp/mise/bin/mise" "$mise"
+    rm -rf "$tmp"
+    trap - EXIT
+  fi
+
+  # Trust this folder's mise.toml, for these commands only.
+  export MISE_TRUSTED_CONFIG_PATHS="$repo"
+  # Leave the tools of your own mise settings alone.
+  export MISE_ENABLE_TOOLS=go
+  echo "Installing Go"
+  "$mise" install --yes --quiet ||
+    die "could not install Go; the reason is above. Check the internet connection and run ./install again"
+  go() { "$mise" exec -- go "$@"; }
+fi
+
+echo "Building $name"
+export CGO_ENABLED=0
+mkdir -p "$bin_dir"
+package=$(sed -n 's/^module //p' go.mod)/internal/app
+# VM images have tags, too; only those of the program begin with v and a number.
+version=$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo unknown)
+built=
+if [ -n "$published" ]; then built=main; fi # automatic updates may replace it
+if [ "$version" = unknown ]; then
+  echo "git cannot read this folder as a clone, so the version is unknown and updates will not replace the program. For updates, get the source with git clone" >&2
+fi
+go build -trimpath \
+  -ldflags "-X '$package.Version=$version' -X '$package.SourceDir=$repo' -X '$package.Built=$built' -X '$package.CommitTime=$(git log -1 --format=%ct 2>/dev/null || true)' -X '$package.Repo=$origin'" \
+  -o "$bin_dir/.$name.new" ./cmd/cli
+if [ "$(uname -s)" = Linux ]; then
+  # The part that setup installs for root. Without a version in it, it changes
+  # only when its own code does.
+  go build -trimpath -buildvcs=false -o "$bin_dir/.$name-root.new" ./cmd/root
+  mv -f "$bin_dir/.$name-root.new" "$bin_dir/$name-root"
+fi
+mv -f "$bin_dir/.$name.new" "$bin_dir/$name"
+echo "Installed $bin_dir/$name"
+
+run=$name
+case ":$PATH:" in
+  *":$bin_dir:"*) ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh) profile=$HOME/.zshrc ;;
+      */bash) profile=$HOME/.bashrc ;;
+      *) profile=$HOME/.profile ;;
+    esac
+    line="export PATH=\"$bin_dir:\$PATH\""
+    if ! grep -qsF "$line" "$profile"; then
+      printf '\n# Added by %s\n%s\n' "$name" "$line" >>"$profile"
+      echo "Added $bin_dir to your PATH in $profile; new terminals will find '$name'"
+    fi
+    run=$bin_dir/$name
+    ;;
+esac
+[ -z "${INSTALL_QUIET:-}" ] || exit 0
+if [ "$(uname -s)" = Linux ]; then
+  # Where image/build.sh leaves an image, and where setup puts it.
+  image=
+  prefix=$(printf %s "$name" | tr '[:lower:]' '[:upper:]')
+  eval "state=\${${prefix}_STATE_DIR:-\${XDG_STATE_HOME:-\$HOME/.local/state}/$name}"
+  for m in "${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}"/out/*/manifest.json "$state/image/manifest.json"; do
+    if [ -f "$m" ]; then image=1; fi
+  done
+  if [ -z "$image" ]; then
+    printf '\nNext, build the VM image: step 3 of "Quick start" in README.md. After that, run:\n\n  %s setup\n' "$run"
+    exit 0
+  fi
+fi
+printf '\nNow run:\n\n  %s setup\n' "$run"
