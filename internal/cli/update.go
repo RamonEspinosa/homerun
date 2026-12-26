@@ -104,16 +104,21 @@ func updateCmd(p config.Paths, u *ui) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "update",
 		Short: "Update " + app.Name + " now; running jobs continue",
-		Long: `Install the newest published version of ` + app.Name + ` and of the VM image, which holds
-GitHub's runner. This also happens by itself, unless the setting "updates" is off.
+		Long: `Install the newest published version of ` + app.Name + ` and of the VM image, if
+its maintainer has signed them. This also happens by itself, unless the setting
+"updates" is off. GitHub's runner is kept current apart from this; see the setting
+"runner_updates".
 
 Running jobs are never interrupted: new ones wait at GitHub until the running ones
 are done and the new version has shown that it works. If it does not, the version
 before is put back. A version that changes the parts installed for root is only
 installed by this command, which then asks for sudo.
 
-Until releases are signed, none of that happens: this command then gets the newest
-source and builds it, which later only --source does, and the VM image is built with image/build.sh, or on a Mac with setup --refresh-images.`,
+Images are published for Intel and AMD only. On ARM, build one with image/build.sh.
+For a Mac nothing is published: use --source, and setup --refresh-images.
+
+With --source, this gets the newest source and builds it here. No signature protects
+that.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := notRoot(); err != nil {
