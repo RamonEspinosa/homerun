@@ -84,4 +84,4 @@ The "Network block" step of `internal/system` installs and removes that part.
 
 `go test -tags vm ./internal/network/rootless` boots VMs to show that the check passes, and that it fails when rules are missing.
 
-`setup` installs the VM image that [image/build.sh](../image/README.md) left on this machine, or the one in `--image FOLDER`. `HOMERUN_IMAGE_DIR` and `HOMERUN_TOOLS_DIR` (`firecracker` and, for tests, `slirp4netns`) name other folders to start VMs from. All files are checked against checksums.
+`setup` installs the VM image that [image/build.sh](../image/README.md) left on this machine, or the one in `--image FOLDER`. Without either, it downloads the published one, if there is one for this kind of machine. `HOMERUN_IMAGE_DIR` and `HOMERUN_TOOLS_DIR` (`firecracker` and, for tests, `slirp4netns`) name other folders to start VMs from. All files are checked against checksums.

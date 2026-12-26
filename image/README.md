@@ -45,7 +45,7 @@ GitHub stops sending jobs to runners that are too old (63 days), but machines [r
 
 ## Publishing
 
-**No image is published now**, so every machine builds its own. If that changes: after building and testing, `mise exec -- release/publish.sh --image x86_64` shows what a release would hold, and `--publish` uploads it. Machines take it once the owner has [signed](../docs/signing.md) the changed `release/index.json` and it is on the default branch. [docs/updates.md](../docs/updates.md) explains the rest.
+**An image is published for x86_64 only.** ARM machines build their own. After building and testing, `mise exec -- release/publish.sh --image x86_64` shows what a release would hold, and `--publish` uploads it. Machines take it once the owner has [signed](../docs/signing.md) the changed `release/index.json` and it is on the default branch. [docs/updates.md](../docs/updates.md) explains the rest.
 
 - The published image is the **homerun job image**, for x86_64 only. Its name has neither Ubuntu's nor Docker's in it, and every release says that it is built from Ubuntu packages and is not made or endorsed by Canonical or Docker.
 - Raise `IMAGE_VERSION` for every release: a published version never changes.
