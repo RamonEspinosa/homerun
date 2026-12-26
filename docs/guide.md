@@ -101,7 +101,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 | Deploying to a device in your home network | Does not work: jobs cannot reach it |
 | Windows, macOS | Leave the job on GitHub's runners |
 
-The rows with `container:`, Playwright, `setup-*`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job and with the default size of 2 CPUs and 3 GB. Postgres, MySQL, Firefox, WebKit, the push to a registry and the workflow from another repo were tried there with the default size only. All of them passed, so none needs more than the default, but these were small tests: a large project may need [more](#more-or-bigger-jobs). None of these rows were tried on ARM machines. To try them on yours, use [test/compat/compat.yml](../test/compat/compat.yml).
+The rows with `container:`, Playwright, `setup-node`, `setup-python`, `setup-go`, artifacts, matrix, Buildx and reusable workflows were tried on the x86 laptop, with 4 CPUs and 8 GB per job and with the default size of 2 CPUs and 3 GB. Postgres, MySQL, Firefox, WebKit, the push to a registry and the workflow from another repo were tried there with the default size only. All of them passed, so none needs more than the default, but these were small tests: a large project may need [more](#more-or-bigger-jobs). `setup-java` was tried only for [Android](android.md), with 4 CPUs and 8 GB. None of these rows were tried on ARM machines. To try them on yours, use [test/compat/compat.yml](../test/compat/compat.yml).
 
 **On ARM machines**, programs that exist only for x86 do not run directly. `ubuntu-latest` has an x86 processor.
 

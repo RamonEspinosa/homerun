@@ -129,7 +129,7 @@ jobs:
         if: success() || failure()
         run: |
           python --version | grep '^Python 3\.13\.'
-          python -m pip install --disable-pip-version-check requests
+          python -m pip install --disable-pip-version-check requests==2.34.2
           python -c 'import requests, ssl, sqlite3'
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         if: success() || failure()
@@ -188,7 +188,7 @@ jobs:
   other-repo:
     needs: reusable
     if: ${{ !cancelled() }}
-    uses: actions/reusable-workflows/.github/workflows/basic-validation.yml@cf4f5efca0ad5fd0cb75ee9c09595724e4c006de
+    uses: actions/reusable-workflows/.github/workflows/basic-validation.yml@cf4f5efca0ad5fd0cb75ee9c09595724e4c006de # main, 2026-12-14
     with:
       operating-systems: '["ci-linux-x64"]'
       enable-audit: false
@@ -275,5 +275,5 @@ jobs:
       - name: Delete the package
         if: always() && steps.new.outcome == 'success' && steps.push.outcome != 'skipped'
         run: |
-          gh api "${{ steps.new.outputs.package }}/versions" --jq '.[] | [.id, .created_at, (.metadata.container.tags | join(","))] | @tsv'
+          gh api "${{ steps.new.outputs.package }}/versions" --jq '.[] | [.id, .created_at, (.metadata.container.tags | join(","))] | @tsv' || true
           gh api --method DELETE "${{ steps.new.outputs.package }}"
