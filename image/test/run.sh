@@ -21,9 +21,12 @@ if r:
     print(r["version"], r["size"], r["sha256"], "without")
 else:
     pins = dict(line.strip().split("=", 1) for line in open(sys.argv[2]) if "=" in line and line[0] != "#")
+    if m["runner_version"] != pins["RUNNER_VERSION"]:
+        sys.exit("versions.env names another runner than this image has; build it again")
     print(m["runner_version"], 0, pins["RUNNER_SHA256_" + {"arm64": "arm64", "x86_64": "amd64"}[m["arch"]]], "")
 PY
 )
+[ -n "${sum:-}" ] || exit 1
 case $arch in arm64) archive=$work/downloads/runner.tar.gz-arm64 ;; *) archive=$work/downloads/runner.tar.gz-amd64 ;; esac
 [ "$size" != 0 ] || size=$(stat -c %s "$archive")
 scripts=$here/../../internal/ghrunner

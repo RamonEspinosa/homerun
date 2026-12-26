@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/release"
 	"github.com/RamonEspinosa/homerun/internal/runner"
 	"github.com/RamonEspinosa/homerun/internal/update"
@@ -26,11 +27,12 @@ type UpdateTiming struct {
 	Prove   time.Duration // how long a new version may take until jobs can run, not counting time without internet
 	Hang    time.Duration // a new version whose main loop does nothing for this long is ended
 	Alive   time.Duration // enough of a proof if jobs were off before, too
+	Later   time.Duration // until a new version that could not get GitHub's runner is tried again
 }
 
 var DefaultUpdateTiming = UpdateTiming{
 	First: 5 * time.Minute, Every: 6 * time.Hour, Retry: time.Hour, Patient: 24 * time.Hour, Quiet: 5 * time.Second,
-	Prove: 15 * time.Minute, Hang: time.Hour, Alive: time.Minute,
+	Prove: 15 * time.Minute, Hang: time.Hour, Alive: time.Minute, Later: 6 * time.Hour,
 }
 
 // updates is the service's part in updating itself: it looks and downloads in
@@ -130,7 +132,7 @@ func (x *updates) step(ctx context.Context, s *service, gate error) (restart boo
 
 	program, img := x.Ready(st, false)
 	download := x.wantsRoom(st)
-	if !program && !img && !download || !auto && !st.Now || now.Before(x.paused) {
+	if !program && !img && !download || !auto && !st.Now || now.Before(x.paused) || !st.Now && now.Before(st.Later) {
 		x.since = time.Time{}
 		x.hold(s, false)
 		return false
@@ -172,7 +174,7 @@ func (x *updates) judge(st update.State, s *service, gate error, passed time.Dur
 		x.offline += passed
 	}
 	t := time.Since(x.started) - x.offline
-	why := ""
+	why, later := "", false
 	switch {
 	case st.Trial == nil: // a command confirmed it
 	case s.d != nil && s.revision != "" && s.problem == "" && !s.recheck, st.Trial.Off && t > x.t.Alive:
@@ -186,11 +188,17 @@ func (x *updates) judge(st update.State, s *service, gate error, passed time.Dur
 		if why = s.jobsOff; why == "" {
 			why = "it was not ready for jobs in time: " + s.problem
 		}
+		// Such as with GitHub's downloads down: the version before has its runner.
+		later = errors.Is(gate, runner.ErrUnprepared) && !errors.Is(gate, ghrunner.ErrWrong)
 	default:
 		return false
 	}
 	if why != "" {
-		if err := x.Back(why, true); err != nil {
+		back := func() error { return x.Back(why, true) }
+		if later {
+			back = func() error { return x.Postpone(why, x.t.Later) }
+		}
+		if err := back(); err != nil {
 			x.log.Error("cannot take the update back yet", "error", err)
 			return false
 		}

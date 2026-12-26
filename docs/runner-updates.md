@@ -47,9 +47,12 @@ An image that you build has a runner inside, and jobs start with that one. **The
 |---|---|
 | No internet, or GitHub refuses the download for now | `setup` says why, and leaves the rest installed. The service tries again every 5 minutes, and takes no jobs until then |
 | The file has another checksum, or its programs do not start | The same, but it tries again every hour |
-| Not enough memory or disk for the VM | The same, every 5 minutes |
-| GitHub does not have that version any more | The newest one is used, with the checksum that GitHub names, as for every newer runner |
+| Not enough memory or disk for the VM | The same, every 5 minutes. Nothing is downloaded |
+| All of this after a machine switched to a new image by itself | After 15 minutes it goes back to the image before, and tries again after 6 hours. A wrong checksum counts against the new image: only `homerun update` tries that again |
+| GitHub does not have that version any more | The newest one is used, with the checksum that GitHub names and once it is 3 days old, as for every newer runner |
 | The disk with the only runner is damaged, or GitHub withdraws a newer one | Jobs wait until the one that the image names is here again, usually some minutes |
+
+A new image that names a newer runner than the one in use brings that one, too. If it cannot be had, the one before stays. A first runner that GitHub withdraws stays until a newer one is ready.
 
 It is not an update, so `runner_updates off` does not stop it. The download needs no sign-in, and does not count toward GitHub's limit for its API.
 

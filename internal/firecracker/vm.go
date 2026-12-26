@@ -168,7 +168,7 @@ func (b *Backend) bootFor(ctx context.Context, owner *process, id string, cpus, 
 	if check {
 		what, need = "the network check", checkDiskMB
 	} else if s.source != "" {
-		what, need = "GitHub's newer runner", 2*JobDiskMB
+		what, need = "making a disk of GitHub's runner", makeDiskMB
 	}
 	b.trimCaches(need)
 	free, err := disk.Room(b.o.Disk, what, need, b.o.KeepDiskMB)

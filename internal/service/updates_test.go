@@ -18,6 +18,7 @@ import (
 	"github.com/RamonEspinosa/homerun/internal/config"
 	"github.com/RamonEspinosa/homerun/internal/credential"
 	"github.com/RamonEspinosa/homerun/internal/dispatch"
+	"github.com/RamonEspinosa/homerun/internal/ghrunner"
 	"github.com/RamonEspinosa/homerun/internal/githubapi"
 	"github.com/RamonEspinosa/homerun/internal/image"
 	"github.com/RamonEspinosa/homerun/internal/release"
@@ -151,6 +152,44 @@ func TestUpdateWithAHoleIsTakenBack(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	u.has("v1")
+}
+
+type lacksRunner struct {
+	*fake.Backend
+	why error
+}
+
+func (b lacksRunner) Prepare(context.Context) error { return b.why }
+
+// An image without GitHub's runner, while GitHub does not give it: the version before
+// takes jobs meanwhile, and the new one gets another chance. A wrong file is another matter.
+func TestAnUpdateThatOnlyLacksTheRunnerIsTriedAgain(t *testing.T) {
+	for why, again := range map[error]bool{errors.New("503 Service Unavailable"): true, ghrunner.ErrWrong: false} {
+		u := updatable(t)
+		ended, _ := u.run(fake.New())
+		u.restarts(ended)
+		u.has("v2")
+		u.o.UpdateTiming.Prove, u.o.UpdateTiming.Later = 50*time.Millisecond, time.Second
+		ended, _ = u.run(lacksRunner{fake.New(), why})
+		u.restarts(ended)
+		u.has("v1")
+		s, _ := update.Read(u.p)
+		if refused := len(s.Refused) > 0; refused == again || again && !strings.Contains(s.Problem, "503") {
+			t.Errorf("%v: %+v", why, s)
+		}
+		ended, stop := u.run(fake.New())
+		select {
+		case <-ended:
+			t.Errorf("%v: tried again at once", why)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if again {
+			u.restarts(ended)
+			u.has("v2")
+		} else {
+			stop()
+		}
+	}
 }
 
 // Without internet, the new version cannot show anything, and is not to blame.

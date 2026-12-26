@@ -49,8 +49,8 @@ type State struct {
 	Unable string `json:"unable,omitempty"`
 }
 
-// Store keeps the disks of at most two runners. Only one process, the service, may
-// change it.
+// Store keeps the disks of at most two runners. Whoever makes one holds Lock: that is
+// the service, and `setup` or `test` if an image without a runner needs its first one.
 type Store struct {
 	dir string
 	mu  sync.Mutex
@@ -94,6 +94,10 @@ func (s *Store) read() State {
 func (s *Store) Change(f func(*State)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Held for a moment only. Without it, as with a full disk, the change still counts here.
+	if unlock, err := s.lock(context.Background(), changeFile); err == nil {
+		defer unlock()
+	}
 	st := s.read()
 	f(&st)
 	for v, until := range st.Bad {
@@ -156,7 +160,7 @@ func Uninstall(dir string) error {
 		return nil
 	}
 	for _, e := range entries {
-		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || versionRE.MatchString(e.Name()) {
+		if e.Name() == "state.json" || e.Name() == ArchiveFile || e.Name() == lockFile || e.Name() == changeFile || versionRE.MatchString(e.Name()) {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, e.Name())))
 		}
 	}
@@ -167,12 +171,13 @@ func Uninstall(dir string) error {
 // ArchiveFile is the name of the download in Temp.
 const ArchiveFile = "download.tar.gz"
 
-const lockFile = "lock"
+const lockFile, changeFile = ".lock", ".change.lock"
 
-// Lock waits until no other process gets a runner for this store: `setup` and the
-// service may both miss the first one.
-func (s *Store) Lock(ctx context.Context) (unlock func(), err error) {
-	path, err := s.Temp(lockFile)
+// Lock waits until nobody else makes a runner for this store.
+func (s *Store) Lock(ctx context.Context) (unlock func(), err error) { return s.lock(ctx, lockFile) }
+
+func (s *Store) lock(ctx context.Context, name string) (unlock func(), err error) {
+	path, err := s.Temp(name)
 	if err != nil {
 		return nil, err
 	}
@@ -191,7 +196,7 @@ func (s *Store) Lock(ctx context.Context) (unlock func(), err error) {
 		select {
 		case <-ctx.Done():
 			return nil, errors.Join(ctx.Err(), f.Close())
-		case <-time.After(200 * time.Millisecond):
+		case <-time.After(20 * time.Millisecond):
 		}
 	}
 }

@@ -198,7 +198,7 @@ with open(os.path.join(out, "manifest.json"), "w") as f:
     f.write("\n")
 PY
 # For release/publish.sh, unless a part is from before this list was made.
-if [ -f "$out/kernel.inputs" ] && [ -f "$out/rootfs.inputs" ]; then
+if [ -f "$out/kernel.inputs" ] && [ -f "$out/rootfs.inputs" ] && [ -f "$out/files.txt" ]; then
   (cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt files.txt kernel.inputs rootfs.inputs manifest.json) > "$tmp/list"
   mv "$tmp/list" "$out/build.sha256"
 fi

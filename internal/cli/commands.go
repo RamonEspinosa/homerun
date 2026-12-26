@@ -505,7 +505,12 @@ var errNoRunner = errors.New("GitHub's runner is not here yet")
 // lacksRunner reports whether no job can start for that reason.
 func lacksRunner(p config.Paths) bool {
 	m, err := image.Peek(image.Dir(p))
-	return err == nil && m.Runner != nil && ghrunner.Open(ghrunner.Dir(p)).Read().Good == nil
+	if err != nil || m.Runner == nil {
+		return false
+	}
+	store := ghrunner.Open(ghrunner.Dir(p))
+	r := store.Read().Good
+	return r == nil || store.Usable(r) != nil
 }
 
 // checkVM is the part of check that needs a VM and not GitHub's API.

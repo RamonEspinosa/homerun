@@ -214,13 +214,21 @@ func TestAMissingRunnerIsNamed(t *testing.T) {
 	_ = store.Change(func(s *ghrunner.State) { s.Problem = "its checksum is wrong" })
 	out, _ := m.run("", "status")
 	m.want(out, "is not here yet, so no job starts: its checksum is wrong")
+	disk := store.Path("2.300.0")
+	_ = os.MkdirAll(filepath.Dir(disk), 0o700)
+	_ = os.WriteFile(disk, []byte("runner"), 0o600)
+	here, _ := image.Sum(disk)
 	_ = store.Change(func(s *ghrunner.State) {
-		s.Problem, s.Good, s.Checked = "", &ghrunner.Runner{Version: "2.300.0"}, time.Now()
+		s.Problem, s.Good, s.Checked = "", &ghrunner.Runner{Version: "2.300.0", Disk: here}, time.Now()
 	})
 	out, _ = m.run("", "status")
 	m.want(out, "GitHub's runner 2.300.0, kept current by itself")
 	if lacksRunner(m.paths) {
 		t.Error("it is here")
+	}
+	_ = os.WriteFile(disk, []byte("damage"), 0o600)
+	if !lacksRunner(m.paths) {
+		t.Error("a damaged one counts")
 	}
 }
 

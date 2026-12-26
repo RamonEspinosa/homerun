@@ -550,6 +550,17 @@ func (u *Updater) Back(why string, blame bool) error {
 	return Files(u.Paths, func() error { return u.back(why, blame) })
 }
 
+// Postpone puts the versions before back for now. Nothing is wrong with the new ones, so
+// they are tried again by themselves after a while.
+func (u *Updater) Postpone(why string, wait time.Duration) error {
+	return Files(u.Paths, func() error {
+		if err := change(u.Paths, func(s *State) { s.Later, s.Problem, s.Harmless = time.Now().Add(wait), why, false }); err != nil {
+			return err
+		}
+		return u.back(why, false)
+	})
+}
+
 // back can be repeated: a power cut may end it anywhere.
 func (u *Updater) back(why string, blame bool) error {
 	var t Trial

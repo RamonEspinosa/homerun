@@ -177,6 +177,39 @@ func TestTheFirstRunnerIsReplacedByANewerOne(t *testing.T) {
 	}
 }
 
+// Also with updates off, a new image brings the runner that it names. Until that works,
+// the one before goes on.
+func TestANewerImageBringsItsRunner(t *testing.T) {
+	t.Parallel()
+	var broken atomic.Bool
+	r, _ := lacking(t, "", func(ghrunner.Release) error {
+		if broken.Load() {
+			return ghrunner.ErrGone
+		}
+		return nil
+	})
+	if err := r.Prepare(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	first := &image.Runner{Version: "2.310.0", File: image.File{Size: 7, SHA256: strings.Repeat("a", 64)}}
+	r.o.Files = func() (Files, error) {
+		return Files{Image: image.Image{Manifest: image.Manifest{Contract: 2, BootArgs: "quiet", ImageVersion: "2026.02.02", Runner: first}}}, nil
+	}
+	broken.Store(true)
+	if err := r.Prepare(t.Context()); err != nil || r.state().Good.Version != "2.300.0" {
+		t.Errorf("%v %+v", err, r.state())
+	}
+	broken.Store(false)
+	time.Sleep(2 * r.runnerTimes.Again)
+	if err := r.Prepare(t.Context()); err != nil || r.state().Good.Version != "2.310.0" {
+		t.Errorf("%v %+v", err, r.state())
+	}
+	r.ask(t, false)
+	if v := r.start(t, "m-1"); v.RunnerVersion != "2.310.0" {
+		t.Error(v.RunnerVersion)
+	}
+}
+
 // Years later, GitHub may not have the version any more that the image names.
 func TestAFirstRunnerThatIsGoneGivesWayToTheNewest(t *testing.T) {
 	t.Parallel()
@@ -192,6 +225,12 @@ func TestAFirstRunnerThatIsGoneGivesWayToTheNewest(t *testing.T) {
 		t.Error("no error")
 	}
 	g.fail.Store(false)
+	g.release("2.400.0", time.Hour)
+	time.Sleep(2 * r.runnerTimes.Again)
+	if err := r.Prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "too new") {
+		t.Errorf("a release of today was taken: %v", err)
+	}
+	g.release("2.400.0", 9*24*time.Hour)
 	time.Sleep(2 * r.runnerTimes.Again)
 	if err := r.Prepare(t.Context()); err != nil || r.state().Good.Version != "2.400.0" {
 		t.Errorf("%v %+v", err, r.state())
