@@ -140,6 +140,8 @@ A [size of its own](#a-size-of-its-own-for-some-jobs) has its own variable, so s
 
 ```sh
 gh variable delete CI_RUNNER_LARGE -R owner/repo
+
+# The machine again (ci-linux-arm64-large on ARM)
 gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R owner/repo
 ```
 
@@ -152,11 +154,15 @@ for repo in owner/one owner/two owner/three; do
     gh variable delete "$name" -R "$repo"
   done
 done
+```
 
-# All back to the machine. Leave out the second line if you have no size "large"
+To bring them all back, set the label in the first line: `ci-linux-x64`, or `ci-linux-arm64` on ARM. Leave out the line with `CI_RUNNER_LARGE` if you have no size `large`:
+
+```sh
+label=ci-linux-x64
 for repo in owner/one owner/two owner/three; do
-  gh variable set CI_RUNNER --body ci-linux-x64 -R "$repo"
-  gh variable set CI_RUNNER_LARGE --body ci-linux-x64-large -R "$repo"
+  gh variable set CI_RUNNER --body "$label" -R "$repo"
+  gh variable set CI_RUNNER_LARGE --body "$label-large" -R "$repo"
 done
 ```
 
