@@ -43,7 +43,7 @@ Their licences ask for the licence text and notices, not for source. The texts a
 **What is compiled into these programs** has licences of its own. They are in `/usr/share/doc/ci-runners/THIRD-PARTY.txt` in the image, and as `THIRD-PARTY.txt` beside it. `image/notices.py` makes that list from the programs themselves:
 
 - Go programs name the modules they were made of. Go gets those and checks them against its public list of checksums. Docker's command line names none, so for that one it is everything that its source asks for.
-- GitHub's runner names its NuGet packages. The script compares their files with those in the runner, and stops if one belongs to no package.
+- GitHub's runner names its NuGet packages. The script compares their files with the libraries in its folder `bin`, and stops if a library belongs to no package. The Node that the runner brings has its `LICENSE` beside it, in `/opt/actions-runner/externals`.
 
 Firecracker and slirp4netns run on the machine and are not in the image. `homerun` downloads them from their own projects. The kernel's configuration is based on one of Firecracker's. Whether a list of settings needs a notice, we do not know, so Firecracker's licence (Apache-2.0) and notice are beside it in the archive.
 

@@ -104,7 +104,7 @@ class SourcesTest(unittest.TestCase):
         base, entries = f"https://snapshot.ubuntu.com/ubuntu/{moment}", []
         for name, version in packages:
             short = version.split(":")[-1]
-            files = {f"{name}_{short}.tar.xz": f"source of {name} {version}".encode() * 100}
+            files = {f"{name}_{short}.tar.xz": f"source of {name} {version}".encode() * 100, f"{name}.orig.tar.xz": b"the same in each version"}
             listed = lambda: "".join(f"\n {sha(raw)} {len(raw)} {n}" for n, raw in files.items())
             files[f"{name}_{short}.dsc"] = f"Format: 3.0\nSource: {name}\nVersion: {version}\nChecksums-Sha256:{listed()}\n".encode()
             entries.append(f"Package: {name}\nVersion: {version}\nDirectory: pool/{name}\nChecksums-Sha256:{listed()}\n")
@@ -126,11 +126,15 @@ class SourcesTest(unittest.TestCase):
         for n in self.sources.NOTICES:
             path = os.path.join(doc, n)
             notices += f"{self.sources.sha(path) if os.path.exists(path) else sha(b'x')}  {n}\n"
-        files = {"vmlinux": "kernel", "rootfs.img": "disk", "kernel.config": "CONFIG_X=y", "packages.txt": "", "manifest.json": "{}", "licences.txt": notices,
+        files = {"vmlinux": "kernel", "rootfs.img": "disk", "kernel.config": "CONFIG_X=y", "packages.txt": "", "manifest.json": "{}",
+                 "kernel.inputs": self.inputs(), "rootfs.inputs": self.inputs(), "licences.txt": notices,
                  "sources.txt": f"bash\t5.3-1\tbash\t5.3-1\t\t\ndocker-ce\t{v['DOCKER_CE_VERSION']}\tdocker-ce\t{v['DOCKER_CE_VERSION']}\t\t\n"
                                 "qemu-user\t1:10-1\tqemu\t1:10-1\tglibc (= 2.43-1)\t\nlibc6\t2.43-2\tglibc\t2.43-2\t\t\n"}
         for name, text in files.items():
             self.leave(name, text)
+
+    def inputs(self):
+        return "".join(f"{s}  {n}\n" for n, s in self.sources.inputs().items())
 
     def leave(self, name, text):
         out = os.path.join(self.work, "out/x86_64")
@@ -177,7 +181,7 @@ class SourcesTest(unittest.TestCase):
     def test_cut_short(self):
         self.collect()
         os.remove(self.pieces()[-1])
-        self.refused("sources")
+        self.refused("is damaged")
 
     def test_damaged_piece(self):
         self.collect()
@@ -209,6 +213,31 @@ class SourcesTest(unittest.TestCase):
         with open(os.path.join(self.work, "out/x86_64/rootfs.img"), "w") as f:
             f.write("another disk")
         self.refused("rootfs.img is missing or from another build")
+
+    def test_part_built_from_something_else(self):
+        self.collect()
+        self.leave("kernel.inputs", re.sub(r"\S+(  kernel/job.config\n)", sha(b"older") + r"\1", self.inputs()))
+        self.refused("the kernel was built with another kernel/job.config")
+        self.leave("kernel.inputs", self.inputs() + sha(b"gone") + "  builder/gone.sh\n")
+        self.refused("the kernel was built with another builder/gone.sh")
+
+    def test_same_inputs_as_the_build_notes(self):
+        with open(os.path.join(self.image, "build.sh")) as f:
+            function = re.search(r"(?ms)^inputs\(\) \{.*?^\}\n", f.read())[0]
+        r = subprocess.run(["bash", "-euc", f"here=$1\n{function}inputs", "_", self.image], capture_output=True, text=True, check=True)
+        self.assertEqual(dict(reversed(line.split()) for line in r.stdout.splitlines()), self.sources.inputs())
+
+    def test_another_notice_in_the_image(self):
+        self.collect()
+        with open(os.path.join(self.work, "out/x86_64/licences.txt")) as f:
+            text = f.read()
+        self.leave("licences.txt", re.sub(r"\S+(  qemu/COPYING\n)", sha(b"other") + r"\1", text))
+        self.refused("qemu/COPYING in the image is another one than in this source")
+
+    def test_page_for_another_image(self):
+        self.collect()
+        self.write("SOURCES.md", self.read("SOURCES.md").replace("image 2", "image 1"))
+        self.refused("SOURCES.md is not for image")
 
     def test_missing_notice(self):
         self.collect()

@@ -1,8 +1,10 @@
 """Downloads that are checked before use, for notices.py and sources.py."""
 import base64
 import hashlib
+import http.client
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -15,6 +17,23 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 def die(text):
     sys.exit(os.path.basename(sys.argv[0]).removesuffix(".py") + ": " + text)
+
+
+def need(*tools):
+    for tool in tools:
+        if not shutil.which(tool):
+            die(f"'{tool}' is missing")
+
+
+def fetch_any(urls):
+    """The first address that exists, or None. Any other error is one."""
+    for url in urls:
+        try:
+            return fetch(url)
+        except urllib.error.HTTPError as e:
+            if e.code != 404:
+                raise
+    return None
 
 
 def versions(folder=HERE):
@@ -34,7 +53,7 @@ def fetch(url, sha256=None):
         except urllib.error.HTTPError as e:
             if last or e.code < 500:
                 raise
-        except OSError:
+        except (OSError, http.client.HTTPException):  # also one that was cut short
             if last:
                 raise
         time.sleep(3)

@@ -88,20 +88,21 @@ if [ -n "$arches" ]; then
   image_tag=image-$image_version
   free_tag "$image_tag"
   mkdir "$work/image"
-  for arch in $arches; do
-    from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arch
-    for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
-      [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh $arch"
-    done
-    ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
-    ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
-    ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
-    ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
-    cp "$from/manifest.json" "$work/image/manifest-$arch.json"
-    # It reads all of it, compares it with what the image was made of, and says what is missing.
-    python3 -I image/sources.py check || die "without its complete source and notices, the image is not published"
-    ln -s "$from/sources/"* "$work/image/"
+  arch=$arches from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arches
+  for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
+    [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh $arch"
   done
+  # No build and no sources.py may change these files until they are uploaded.
+  exec 9>"$from/../../lock"
+  flock -n 9 || die "a build is running"
+  ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
+  ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
+  ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
+  ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
+  cp "$from/manifest.json" "$work/image/manifest-$arch.json"
+  # It reads all of it, compares it with what the image was made of, and says what is missing.
+  python3 -I image/sources.py check || die "without its complete source and notices, the image is not published"
+  ln -s "$from/sources/"* "$work/image/"
   cp LICENSE image/SOURCES.md "$work/image/"
   cp image/rootfs/usr/share/doc/qemu/COPYING "$work/image/GPL-2.0.txt"
   cp image/rootfs/usr/share/doc/qemu/COPYING.LIB "$work/image/LGPL-2.1.txt"

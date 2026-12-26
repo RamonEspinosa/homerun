@@ -13,6 +13,7 @@ Ubuntu's come from its archive as it was at one moment, and are checked against 
 signed lists. release/publish.sh runs `check` and publishes nothing if it fails.
 """
 import argparse
+import fcntl
 import hashlib
 import io
 import lzma
@@ -25,7 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 sys.dont_write_bytecode = True  # nothing may appear in the source folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from archive import HERE, Suite, die, fetch, stanzas, sums, versions
+from archive import HERE, Suite, die, fetch, need, stanzas, sums, versions
 
 ARCH = "x86_64"  # the only kind of machine that an image is published for
 PIECE = 1900 << 20  # a file of a GitHub release must be smaller than 2 GiB
@@ -115,6 +116,16 @@ def kernel_files(v):
     }
 
 
+def inputs():
+    """What image/build.sh notes beside each part: the files that it was made from."""
+    listed = []
+    for top in ("builder", "kernel", "rootfs"):
+        for root, _, files in os.walk(os.path.join(HERE, top)):
+            listed += [os.path.relpath(os.path.join(root, f), HERE) for f in files]
+    kept = [line for line in text(HERE, "versions.env").splitlines(True) if line.strip() and not line.startswith(("#", "UBUNTU_SOURCE_SNAPSHOTS="))]
+    return {f: sha(os.path.join(HERE, f)) for f in listed} | {"versions.env": hashlib.sha256("".join(kept).encode()).hexdigest()}
+
+
 # --- Collect ----------------------------------------------------------------------
 
 def find(wanted, v, keyring):
@@ -171,6 +182,7 @@ class Pieces(io.RawIOBase):
 
 
 def collect(work, size):
+    need("gpgv")
     v, out = versions(), os.path.join(work, "out", ARCH)
     for name in ("sources.txt", "kernel.config", "rootfs.img"):
         if not os.path.exists(os.path.join(out, name)):
@@ -199,12 +211,15 @@ def collect(work, size):
         jobs[f"go/{module.replace('/', '_')}@{version}.zip"] = f"https://proxy.golang.org/{escaped}/@v/{version}.zip", s
     print(f"downloading {len(jobs)} files, unless they are there")
     with ThreadPoolExecutor(6) as pool:
-        files = dict(zip(jobs, pool.map(lambda j: get(*j), jobs.values())))
+        # Two versions of a package can share a file.
+        addresses = {s: url for url, s in jobs.values()}
+        stored = dict(zip(addresses, pool.map(lambda s: get(addresses[s], s), addresses)))
+        files = {name: stored[s] for name, (_, s) in jobs.items()}
     files |= own_files() | {"kernel/kernel.config": os.path.join(out, "kernel.config")}
 
-    room, need = shutil.disk_usage(out).free, sum(map(os.path.getsize, files.values()))
-    if room < need + (3 << 30):
-        die(f"the archive needs {need >> 20} MB, and 3 GB must stay free")
+    room, bytes_needed = shutil.disk_usage(out).free, sum(map(os.path.getsize, files.values()))
+    if room < bytes_needed + (3 << 30):
+        die(f"the archive needs {bytes_needed >> 20} MB, and 3 GB must stay free")
     end = os.path.join(out, "sources")
     shutil.rmtree(end + ".new", ignore_errors=True)
     os.mkdir(end + ".new")
@@ -276,12 +291,20 @@ def check(work):
         listed = dict(reversed(line.split()) for line in text(out, "build.sha256").splitlines())
     except (OSError, ValueError):
         die(f"build.sha256 is missing or damaged; run image/build.sh {ARCH}")
-    for name in ("vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "manifest.json"):
+    for name in ("vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"):
         path = os.path.join(out, name)
         if not os.path.exists(path) or sha(path) != listed.get(name):
             bad.append(f"{name} is missing or from another build")
     if bad:
         die("; ".join(bad))
+    now = inputs()
+    for part in ("kernel", "rootfs"):
+        made_from = dict(reversed(line.split()) for line in text(out, part + ".inputs").splitlines())
+        for name in sorted(now.keys() | made_from.keys()):
+            if now.get(name) != made_from.get(name):
+                bad.append(f"the {part} was built with another {name}; build all of it again")
+    if f"image {v['IMAGE_VERSION']}." not in text(HERE, "SOURCES.md"):
+        bad.append(f"SOURCES.md is not for image {v['IMAGE_VERSION']}")
     notices = dict(reversed(line.split()) for line in text(out, "licences.txt").splitlines())
     empty = hashlib.sha256(b"").hexdigest()
     bad += [f"the image lacks the notice {n}" for n in NOTICES if notices.get(n, empty) == empty]
@@ -320,7 +343,7 @@ def check(work):
             die(f"the archive of the sources is damaged: {e}")
     for name, version in sorted(wanted):
         files = described.get((name, version, folder(name, version)))
-        if files is None:
+        if not files:
             bad.append(f"the source of {name} {version} is missing")
         else:
             want |= {folder(name, version) + f: s for f, s in files.items()}
@@ -343,7 +366,13 @@ def main():
         parser.error("a GitHub release does not take such pieces")
     work = os.environ.get("HOMERUN_BUILD_DIR") or os.path.expanduser("~/.cache/homerun-build")
     if args.what == "collect":
-        collect(work, args.piece)
+        os.makedirs(work, exist_ok=True)
+        with open(os.path.join(work, "lock"), "w") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                die("a build is running")
+            collect(work, args.piece)
     check(work)
 
 

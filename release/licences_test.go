@@ -45,7 +45,7 @@ func TestSourcesNameTheVersionsOfTheImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"UBUNTU_SNAPSHOT", "KERNEL_VERSION", "KERNEL_SHA256", "RUNNER_VERSION", "DOCKER_CE_VERSION",
+	for _, name := range []string{"IMAGE_VERSION", "UBUNTU_SNAPSHOT", "KERNEL_VERSION", "KERNEL_SHA256", "RUNNER_VERSION", "DOCKER_CE_VERSION",
 		"CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "NODE_VERSION", "GH_VERSION", "YQ_VERSION", "QEMU_VERSION", "TINI_VERSION"} {
 		m := regexp.MustCompile(`(?m)^` + name + `=(\S+)$`).FindSubmatch(versions)
 		if m == nil {

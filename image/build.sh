@@ -59,6 +59,10 @@ need_disk() { # <GiB>: size of the build disk, on top of 3 GiB that must stay fr
   [ "$free" -gt $((($1 + 3) * 1024)) ] || die "only $free MiB free; this step needs $1 GiB plus 3 GiB reserve"
 }
 sha() { local v="$1_SHA256_$2"; echo "${!v}"; }
+inputs() { # what a part is made from; sources.py compares it before an image is published
+  (cd "$here" && find builder kernel rootfs -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+  grep -Ev '^(#|UBUNTU_SOURCE_SNAPSHOTS=|[[:space:]]*$)' "$here/versions.env" | sha256sum | sed 's/-$/versions.env/'
+}
 fetch() { # <file name> <sha256> <url>
   local file=$downloads/$1
   if ! echo "$2  $file" | sha256sum -c --status 2>/dev/null; then
@@ -118,6 +122,9 @@ build_vm() { # <script> <input files...>; leaves the result in $tmp/result
   rm "$tmp/output.img"
 }
 
+rm -f "$out/build.sha256"
+inputs > "$tmp/inputs"
+
 if [ $part != rootfs ]; then
   need_disk 3
   fetch "linux-$KERNEL_VERSION.tar.xz" "$KERNEL_SHA256" "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$KERNEL_VERSION.tar.xz"
@@ -128,6 +135,7 @@ if [ $part != rootfs ]; then
   cp "$downloads/base-$FC_ARCH.config" "$tmp/k/base.config"
   build_vm kernel "$tmp/k/kernel.tar.xz" "$tmp/k/base.config" "$here/kernel/job.config"
   mv "$tmp/result/vmlinux" "$tmp/result/kernel.config" "$out/"
+  cp "$tmp/inputs" "$out/kernel.inputs"
   rm -rf "$tmp/result"
 fi
 
@@ -148,6 +156,7 @@ if [ $part != kernel ]; then
   tar -C "$here/rootfs" -cf "$tmp/r/overlay.tar" .
   build_vm rootfs "$tmp/r"/*
   mv "$tmp/result/"{rootfs.img,packages.txt,sources.txt,licences.txt} "$out/"
+  cp "$tmp/inputs" "$out/rootfs.inputs"
 fi
 
 [ -f "$out/vmlinux" ] && [ -f "$out/rootfs.img" ] || exit 0
@@ -172,6 +181,9 @@ with open(os.path.join(out, "manifest.json"), "w") as f:
     json.dump(manifest, f, indent=2)
     f.write("\n")
 PY
-# So that release/publish.sh sees if they do not belong together.
-(cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt manifest.json > build.sha256)
+# For release/publish.sh, unless a part is from before this list was made.
+if [ -f "$out/kernel.inputs" ] && [ -f "$out/rootfs.inputs" ]; then
+  (cd "$out" && sha256sum vmlinux rootfs.img kernel.config packages.txt sources.txt licences.txt kernel.inputs rootfs.inputs manifest.json) > "$tmp/list"
+  mv "$tmp/list" "$out/build.sha256"
+fi
 cat "$out/manifest.json"

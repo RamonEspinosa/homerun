@@ -73,6 +73,7 @@ func clone(t *testing.T) *repo {
 	r := &repo{T: t, dir: filepath.Join(d, "repo"), home: filepath.Join(d, "home"), bin: filepath.Join(d, "tools"), log: filepath.Join(d, "gh.log")}
 	for _, f := range []string{"install", "mise.toml", "go.mod", "image/versions.env", "internal/app/app.go", "release/publish.sh", "release/sign.sh",
 		"LICENSE", "release/THIRD-PARTY.txt", "image/SOURCES.md", "image/sources.py", "image/archive.py", "image/go-sources.txt",
+		"image/builder/kernel.sh", "image/kernel/job.config",
 		"image/rootfs/usr/share/doc/qemu/COPYING", "image/rootfs/usr/share/doc/qemu/COPYING.LIB",
 		"image/rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt", "image/rootfs/usr/share/doc/ci-runners/copyright"} {
 		raw, err := os.ReadFile(filepath.Join("..", f))
@@ -138,6 +139,8 @@ func (r *repo) build(arch string) {
 	}
 	out, _ := json.Marshal(m)
 	r.write(filepath.Join(dir, "manifest.json"), string(out), 0o644)
+	script, _ := os.ReadFile("../image/build.sh")
+	inputs := regexp.MustCompile(`(?ms)^inputs\(\) \{.*?^\}\n`).FindString(string(script))
 	r.write(filepath.Join(dir, "sources.txt"), "bash\t5-1\tbash\t5-1\t\t\nqemu-user\t1:9-1\tqemu\t1:9-1\tglibc (= 2-1)\t\n", 0o644)
 	notices := ""
 	for _, f := range []string{"ci-runners/copyright", "ci-runners/THIRD-PARTY.txt", "yq/copyright", "gh/copyright", "node/copyright", "actions-runner/copyright",
@@ -149,6 +152,9 @@ func (r *repo) build(arch string) {
 		notices += sum(string(raw)) + "  " + f + "\n"
 	}
 	r.write(filepath.Join(dir, "licences.txt"), notices, 0o644)
+	for _, part := range []string{"kernel", "rootfs"} {
+		r.write(filepath.Join(dir, part+".inputs"), r.must("bash", "-c", "here=image\n"+inputs+"inputs"), 0o644)
+	}
 	r.together(dir)
 	r.source(dir, "")
 }
@@ -156,7 +162,7 @@ func (r *repo) build(arch string) {
 // together says that the files of a build belong together.
 func (r *repo) together(dir string) {
 	list := ""
-	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "manifest.json"} {
+	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"} {
 		raw, _ := os.ReadFile(filepath.Join(dir, f))
 		list += sum(string(raw)) + "  " + f + "\n"
 	}

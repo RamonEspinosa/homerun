@@ -27,13 +27,15 @@ import zipfile
 
 sys.dont_write_bytecode = True  # nothing may appear in the source folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from archive import HERE, Suite, dearmor, die, fetch, stanzas, versions
+from archive import HERE, Suite, dearmor, die, fetch, fetch_any, need, stanzas, versions
 
 OUT = os.path.join(HERE, "rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt")
 GO_SOURCES = os.path.join(HERE, "go-sources.txt")
 ARCH = "amd64"  # the only kind of machine that an image is published for
 # What the list depends on. The build of the image compares these, too.
 VERSIONS = ("RUNNER_VERSION", "DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION")
+# Packages of the runner whose notices only mention such a licence, looked at one by one.
+ONLY_MENTIONS = ("Microsoft.AspNetCore.WebUtilities", "Microsoft.Net.Http.Headers", "Microsoft.VisualStudio.Validation")
 LICENCE = re.compile(r"(^|[-_.])(licen[cs]es?|copying|copyright|notices?|patents)([-_.]|$)|^thirdpartynotices", re.I)
 CODE = re.compile(r"\.(go|js|ts|py|json|ya?ml|sh|html|proto|tmpl|gotmpl|s|c|h)$", re.I)
 # These ask whoever passes on the program to offer the source, too.
@@ -111,7 +113,7 @@ def go_modules(modules, notices):
             texts = [notices.add(part, z.read(n)) for n in files]
         if not texts:
             without.append(name)
-        if any(ASKS_FOR_SOURCE.search(t[:2000]) for t in texts):
+        if any(ASKS_FOR_SOURCE.search(t) for t in texts):
             with open(item["Zip"], "rb") as f:
                 sources.append(f"{item['Path']} {item['Version']} {hashlib.sha256(f.read()).hexdigest()}")
     return without, sources
@@ -129,12 +131,8 @@ def repo_licence(package, spec):
     at = OLD_PACKAGES.get(package) or m and f"{m[1]}/{m[2]}"
     if not at:
         die(f"{package} names no licence; look for it and add it to OLD_PACKAGES")
-    for name in ("LICENSE.txt", "LICENSE", "LICENSE.TXT", "LICENSE.md", "License.txt"):
-        try:
-            return fetch(f"https://raw.githubusercontent.com/{at}/{name}")
-        except OSError:
-            pass
-    die(f"no licence found in {at} for {package}")
+    names = "LICENSE.txt", "LICENSE", "LICENSE.TXT", "LICENSE.md", "License.txt"
+    return fetch_any(f"https://raw.githubusercontent.com/{at}/{name}" for name in names) or die(f"no licence found in {at} for {package}")
 
 
 def runner(root, v, notices):
@@ -167,6 +165,9 @@ def runner(root, v, notices):
                 notices.add(package, z.read(n))
             if not any(re.search("licen|eula", n, re.I) for n in files):
                 notices.add(package, repo_licence(package, spec))
+    for node in glob.glob(root + "/externals/*"):
+        if not os.path.exists(node + "/LICENSE"):
+            die(f"{os.path.basename(node)} in the runner has no licence")
     if missing:
         die("no known package has these files of the runner: " + ", ".join(sorted(missing)))
     # hashFiles is one file that was made of npm packages.
@@ -218,6 +219,7 @@ def is_go(path):
 
 
 def main():
+    need("go", "gpgv", "dpkg-deb", "tar")
     v, notices = versions(), Notices()
     number = lambda name: re.sub(r"^\d+:|-\d+~.*$", "", v[name])
     with tempfile.TemporaryDirectory() as work:
@@ -245,15 +247,13 @@ def main():
             "Docker Buildx": f"docker/buildx/v{number('BUILDX_VERSION')}", "Docker Compose": f"docker/compose/v{number('COMPOSE_VERSION')}",
             "gh": f"cli/cli/v{v['GH_VERSION']}", "yq": f"mikefarah/yq/v{v['YQ_VERSION']}", "GitHub Actions Runner": f"actions/runner/v{v['RUNNER_VERSION']}"}
         for name, at in mains.items():
-            got = 0
+            repo, tag = at.rsplit("/", 1)
             for file in ("LICENSE", "NOTICE"):
-                try:
-                    notices.add(f"{name}, https://github.com/{at.rsplit('/', 1)[0]} {at.rsplit('/', 1)[1]}", fetch(f"https://raw.githubusercontent.com/{at}/{file}"))
-                    got += 1
-                except OSError:
-                    pass
-            if not got:
-                die("no licence found in " + at)
+                raw = fetch_any([f"https://raw.githubusercontent.com/{at}/{file}"])
+                if raw:
+                    notices.add(f"{name}, https://github.com/{repo} {tag}", raw)
+                elif file == "LICENSE":
+                    die("no licence found in " + at)
         for name, modules in found.items():
             if not modules and name != "docker":
                 die(f"{name} does not say what it was made of")
@@ -268,6 +268,12 @@ def main():
             die("no licence found in " + ", ".join(without))
         print("getting the parts of GitHub's runner", file=sys.stderr)
         runner(work + "/runner", v, notices)
+
+    known = {" ".join(s.split()[:2]) for s in sources}
+    for text, parts in notices.texts.items():
+        for part in parts:
+            if ASKS_FOR_SOURCE.search(text) and part not in known and part.split("/")[0] not in ONLY_MENTIONS:
+                die(f"the licence of {part} may ask for its source: read it, then handle it here")
 
     line, thin = "=" * 80 + "\n", "-" * 80 + "\n"
     with open(OUT, "w") as f:
