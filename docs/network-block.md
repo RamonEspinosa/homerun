@@ -11,10 +11,11 @@ Setup asks for `sudo` once and installs:
 |---|---|
 | Firecracker, its jailer and the root helper `homerun-root` | `/usr/local/lib/homerun` |
 | `homerun-net.service` loads the firewall rules at boot | `/etc/systemd/system` |
+| `homerun-watch.service` looks after these rules while VMs run | `/etc/systemd/system` |
 | `homerun-root.socket` and `homerun-root@.service` | `/etc/systemd/system` |
 | A folder per VM slot, and the jails | `/var/lib/homerun` |
 
-The helper is `cmd/root` and `internal/network/root`, with the standard library only. No daemon waits as root: systemd starts the helper for one request on `/run/homerun/root.sock`, which only the user who ran setup can open. There are three requests:
+The helper is `cmd/root` and `internal/network/root`, with the standard library only. No daemon waits as root for requests: systemd starts the helper for each one on `/run/homerun/root.sock`, which only the user who ran setup can open. There are three:
 
 | Request | Takes |
 |---|---|
@@ -52,7 +53,13 @@ VM eth0 --- tap0 [namespace homerunN] out0 --- homerunN [machine] --- internet
 
 The rules are in `internal/network/block`. They sit in the nftables table `inet homerun`, twice: on the machine, and in each VM's namespace. The second set also has this machine's own addresses, the networks it has a route to and the home's public address, as they were when the VM started.
 
-**If another program removes the machine's rules,** such as `nft flush ruleset` or a restart of `nftables.service`, the second set still protects all of these. While a VM runs, the root helper looks every 2 seconds and loads the machine's rules again, which `journalctl -u 'homerun-vm-*'` shows. If that fails three times in a row, or it cannot look for a minute, it ends the VMs. As long as the rules cannot be loaded, `homerun status` says that the network block is not in place. Without a VM, the next one loads them before it starts. A flush also removes Docker's rules, and only a restart of Docker brings those back.
+**If another program removes the machine's rules,** such as `nft flush ruleset` or a restart of `nftables.service`, the second set still protects all of these. While a VM runs, `homerun-watch.service` looks every 2 seconds and loads the machine's rules again, which `journalctl -u homerun-watch` shows. There is one for the machine, outside the VMs' own limits, so a busy job does not slow it down. It ends by itself when there is nothing left to look after.
+
+- **The rules cannot be loaded:** after three tries in a row, the VMs are ended. No VM starts until the rules are whole, and `homerun status` says that the network block is not in place. The watcher goes on trying, at least once a minute, and then jobs start again by themselves.
+- **`nft` is slow or does not answer:** that is not taken for lost rules. Only if nobody could look for a minute, the VMs are ended.
+- **The watcher dies:** systemd starts it again, and so does each VM. If that fails for a minute, the VMs are ended, and none starts.
+
+A flush also removes Docker's rules, and only a restart of Docker brings those back.
 
 - **Blocked:** every address of the machine; private, link-local, multicast and Tailscale ranges; Azure's address for its machines (168.63.129.16); every network the machine has a route to; the home's public address; other VMs; IPv6; any source address but the VM's own.
 - **DNS** only to Cloudflare, Quad9 and Google.
@@ -72,7 +79,7 @@ iptables -I DOCKER-USER 1 -m mark --mark 0x8000000/0x8000000 -j ACCEPT
 
 `DOCKER-USER` is the chain Docker provides for this. The mark is set only by our own table, after all checks, so the rule lets nothing through without it. Without Docker but with ufw, the rule goes in `FORWARD`.
 
-If packet forwarding was off, it is on only while a VM runs, together with rules that forward nothing new for others. After the last VM it is turned off again, also if that VM was killed. It stays on if Docker, or another program with a network bridge, came meanwhile: that one needs it, too. Then nobody looks after the rules between VMs.
+If packet forwarding was off, it is on only while a VM runs, together with rules that forward nothing new for others. After the last VM it is turned off again, also if that VM was killed. It stays on if Docker, or another program with a network bridge, came meanwhile: that one needs it, too. Then the watcher goes on, too. Uninstall turns it off with the same exception, and says so if it stays on.
 
 **If this machine is a router,** such as for WireGuard or Tailscale without a bridge, set `net.ipv4.ip_forward=1` in a file in `/etc/sysctl.d` and restart it. It then counts as a machine that forwarded before, and nothing is changed. If a VPN only turns forwarding on while a VM runs, that ends with the last VM.
 
@@ -88,7 +95,7 @@ With firewalld, or a VPN that takes all traffic, VMs may get no internet. The ch
 - With two internet lines, only one public address is blocked at a time. A job could reach what the router offers on the other one, as anyone on the internet can.
 - If the home network has public addresses and they change, a running job is not kept from the new ones until the next VM starts. Private ranges are always blocked. After any change to the firewall or the network, `sudo systemctl reload homerun-net.service` does that at once.
 - If another program removes the machine's rules while a VM runs, up to about 2 seconds pass before they are back. Meanwhile a machine that did not forward packets before can forward some for its neighbours, and a job is kept only from the addresses that were known when its VM started.
-- Root helpers from v0.2.0 and before do not look for removed rules, know fewer addresses in the second set, and leave forwarding on. `homerun status` says so, and `homerun setup` replaces them. If VMs run meanwhile, or if the machine has a network bridge, forwarding can stay on until the next restart of the machine.
+- Root helpers from v0.2.0 and before do not look for removed rules, know fewer addresses in the second set, and leave forwarding on. `homerun status` says so, and `homerun setup` replaces them. If the machine has a network bridge, forwarding can then stay on, with the rules that keep others from using it, until the next restart of the machine.
 - A process that escapes from the VM into the jail has no network and no other files, but can still attack the kernel of the machine, and fill the disk down to 1 GB.
 - That includes `io_uring`, a part of the kernel with many past flaws. Where the kernel offers it, Firecracker uses it for the VM's disks (its `Async` engine), because otherwise a slow disk also stops the VM's network. Firecracker 1.19 calls that engine a developer preview, not yet for production. To do without, turn `io_uring` off for the whole machine: `sudo sysctl kernel.io_uring_disabled=2` (Linux 6.6 or later; put it in `/etc/sysctl.d` to keep it). New VMs then use the `Sync` engine, and a job that writes a lot to a slow disk can lose its network meanwhile. For a machine that serves public repos, that is worth considering.
 

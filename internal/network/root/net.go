@@ -38,6 +38,8 @@ var (
 	running = block.Run + "/running"
 	// loaded is how nft lists our table right after it was loaded.
 	loaded = block.Run + "/loaded"
+	// stays notes for the end of an uninstall that forwarding was left on for others.
+	stays = block.Run + "/forwarding-stays"
 	// drill leaves out the block, for test/drill.sh. Only root can create it,
 	// and it is gone after a reboot.
 	drill = block.Run + "/drill-without-block"
@@ -87,16 +89,28 @@ func lock() (unlock func(), err error) {
 	return func() { f.Close() }, nil
 }
 
+// writeWhole never leaves half a file behind, and nobody reads one.
+func writeWhole(path string, text []byte) error {
+	if err := os.WriteFile(path+".new", text, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(path+".new", path)
+}
+
 // NetUp loads the machine's rules, or replaces them with fresh ones in a single
-// step. It runs at boot, when the public address changes and after each VM.
+// step. It runs at boot, when the public address changes and after each VM. If it
+// fails, the watcher goes on trying.
 func NetUp() error {
 	unlock, err := lock()
 	if err != nil {
 		return err
 	}
-	defer unlock()
 	_, err = load(vmsRun())
-	return err
+	unlock()
+	if err != nil {
+		return errors.Join(err, startWatch())
+	}
+	return nil
 }
 
 // netUpFor is NetUp for a VM that starts. The rules are also for its namespace. The
@@ -106,7 +120,13 @@ func netUpFor() (r block.Rules, release func(), err error) {
 	if err != nil {
 		return r, nil, err
 	}
-	defer unlock()
+	failed := false
+	defer func() {
+		unlock()
+		if failed {
+			err = errors.Join(err, startWatch())
+		}
+	}()
 	f, err := os.OpenFile(running, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return r, nil, err
@@ -117,30 +137,22 @@ func netUpFor() (r block.Rules, release func(), err error) {
 	}
 	if r, err = load(true); err != nil {
 		f.Close()
+		failed = true
 		return r, nil, err
 	}
 	return r, func() { f.Close() }, nil
 }
 
-// VMEnded runs after a VM's process is gone, however it ended. Nothing else would
-// try again soon, so it does.
-func VMEnded(s block.Slot) (err error) {
+// VMEnded runs after a VM's process is gone, however it ended.
+func VMEnded(s block.Slot) error {
 	if !s.Valid() {
 		return errors.New("no such slot")
 	}
 	_, _ = run("", "ip", "link", "delete", s.Device()) // or it would still count as running
-	for try := range 3 {
-		if try > 0 {
-			time.Sleep(time.Second)
-		}
-		if err = NetUp(); err == nil {
-			return nil
-		}
-	}
-	return err
+	return NetUp()
 }
 
-// vmsRun needs the lock. A VM that an older helper started holds no lock of its own,
+// vmsRun needs the lock, or a VM that just starts may be missed. One that an older helper started holds no lock of its own,
 // but has a device.
 func vmsRun() bool {
 	f, err := os.OpenFile(running, os.O_CREATE|os.O_RDWR, 0o600)
@@ -153,68 +165,6 @@ func vmsRun() bool {
 	}
 	all, err := net.Interfaces()
 	return err != nil || slices.ContainsFunc(all, func(i net.Interface) bool { return strings.HasPrefix(i.Name, app.Name) })
-}
-
-// watch looks after the machine's rules while a VM runs.
-type watch struct {
-	failed int       // how many times in a row they could not be loaded
-	since  time.Time // when they could last be looked at, if that fails now
-	looks  int
-}
-
-// blindFor is how long a VM goes on if nobody can tell whether the rules are there.
-// nft shares the VM's limits on memory, and a busy VM can slow it down.
-var blindFor = time.Minute
-
-// look loads the rules again if another program removed or changed them. After an
-// error the VM must end. A failure that passes is no error.
-func (w *watch) look() error {
-	w.looks++
-	// Without the lock, because nft can be slow here, and other VMs need the lock.
-	ok, err := intact()
-	if err != nil {
-		return w.blind(err)
-	}
-	if ok && w.looks%10 != 0 {
-		w.since, w.failed = time.Time{}, 0
-		return nil
-	}
-	unlock, err := lock()
-	if err != nil {
-		return w.blind(err)
-	}
-	defer unlock()
-	if ok, err = intact(); err != nil { // another VM may have loaded them just now
-		return w.blind(err)
-	}
-	w.since = time.Time{}
-	if ok {
-		w.failed = 0
-		// Docker or ufw may have started again, and dropped our one rule there. VMs
-		// have no internet without it, so this protects nothing and may fail.
-		_ = acceptMarked()
-		return nil
-	}
-	if _, err := load(true); err != nil {
-		fmt.Fprintln(os.Stderr, "loading the firewall rules for job VMs again:", err)
-		if w.failed++; w.failed >= 3 {
-			return fmt.Errorf("the network block was gone and could not be loaded again: %w", err)
-		}
-		return nil
-	}
-	w.failed = 0
-	fmt.Fprintln(os.Stderr, block.LoadedAgain)
-	return nil
-}
-
-func (w *watch) blind(err error) error {
-	if w.since.IsZero() {
-		w.since = time.Now()
-	}
-	if time.Since(w.since) < blindFor {
-		return nil
-	}
-	return fmt.Errorf("it could not be seen whether the network block is there: %w", err)
 }
 
 // listed is our table as nft shows it, without what changes by itself: who has how
@@ -297,6 +247,7 @@ func load(vms bool) (r block.Rules, err error) {
 	if err != nil {
 		return r, err
 	}
+	_ = os.Remove(stays)
 	if vms && !exists(forwarding) && strings.TrimSpace(string(on)) == "0" {
 		if err := noteForwarding(); err != nil {
 			return r, err
@@ -315,7 +266,7 @@ func load(vms bool) (r block.Rules, err error) {
 	if err != nil {
 		return r, err
 	}
-	if err := os.WriteFile(loaded, []byte(now), 0o644); err != nil {
+	if err := writeWhole(loaded, []byte(now)); err != nil {
 		return r, err
 	}
 	if r.Guard { // only now that the guard is in place
@@ -326,7 +277,7 @@ func load(vms bool) (r block.Rules, err error) {
 	if err := acceptMarked(); err != nil {
 		return r, err
 	}
-	return r, os.WriteFile(block.Ready, []byte(block.Protocol), 0o644)
+	return r, writeWhole(block.Ready, []byte(block.Protocol))
 }
 
 func bridges() ([]string, error) {
@@ -379,15 +330,19 @@ func noteForwarding() error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(forwarding, text, 0o644)
+	return writeWhole(forwarding, text)
 }
 
-func readNote() (b before, err error) {
+// readNote also says whether the note can be used. One from an older helper is empty.
+func readNote() (b before, known bool, err error) {
 	raw, err := os.ReadFile(forwarding)
-	if err != nil || len(raw) == 0 { // empty: from an older helper
-		return b, err
+	if err != nil {
+		return b, false, err
 	}
-	return b, json.Unmarshal(raw, &b)
+	if json.Unmarshal(raw, &b) != nil {
+		return before{}, false, nil
+	}
+	return b, true, nil
 }
 
 // othersForward reports whether something that came after we turned forwarding on
@@ -401,7 +356,7 @@ func othersForward() (bool, error) {
 	if strings.Contains(chains, "-N DOCKER-USER") {
 		return true, nil
 	}
-	was, err := readNote()
+	was, _, err := readNote()
 	if err != nil {
 		return false, err
 	}
@@ -414,14 +369,18 @@ func othersForward() (bool, error) {
 
 // stopForwarding puts the settings back as noteForwarding found them.
 func stopForwarding() error {
-	was, noteErr := readNote()
+	was, _, noteErr := readNote()
+	if was.Redirects == "" { // not known, so at least the kernel must not open it
+		raw, err := os.ReadFile(redirects)
+		if err != nil {
+			return err
+		}
+		was.Redirects = strings.TrimSpace(string(raw))
+	}
 	if err := os.WriteFile(ipForward, []byte("0"), 0o644); err != nil {
 		return err
 	}
-	var err error
-	if was.Redirects != "" {
-		err = os.WriteFile(redirects, []byte(was.Redirects), 0o644)
-	}
+	err := os.WriteFile(redirects, []byte(was.Redirects), 0o644)
 	for _, name := range was.Forward {
 		if e := os.WriteFile(perInterface+name+"/forwarding", []byte("1"), 0o644); !errors.Is(e, fs.ErrNotExist) {
 			err = errors.Join(err, e)
@@ -453,13 +412,21 @@ func NetDown() error {
 	// Forwarding first: the guard is in the table. If it is not known whether others
 	// need it, it ends as well, and the note stays for the next try.
 	var forwardErr error
+	turnOn := false
 	if chainsErr != nil {
 		forwardErr = fmt.Errorf("looking for our iptables rule: %w", chainsErr)
 	}
 	if exists(forwarding) {
 		needed, unknown := othersForward()
 		forwardErr = errors.Join(forwardErr, unknown)
-		if !needed {
+		if _, known, _ := readNote(); !known { // a bridge may have been there before us
+			needed = strings.Contains(chains, "-N DOCKER-USER")
+		}
+		if needed {
+			// An earlier try may have turned it off, when it could not see who needs it.
+			turnOn = true
+			forwardErr = errors.Join(forwardErr, os.WriteFile(stays, nil, 0o644))
+		} else {
 			forwardErr = errors.Join(forwardErr, stopForwarding())
 		}
 		if unknown == nil {
@@ -467,6 +434,12 @@ func NetDown() error {
 		}
 	}
 	_, err = run("table "+block.Table+"\ndelete table "+block.Table+"\n", "nft", "-f", "-")
+	if turnOn && err == nil {
+		err = os.WriteFile(ipForward, []byte("1"), 0o644)
+	}
+	if exists(stays) { // systemd may have run this before, where nobody saw it
+		fmt.Println("Packet forwarding stays on, because Docker or another program with a network bridge needs it, too. The rules that kept others from using it are gone. To turn it off: sudo sysctl net.ipv4.ip_forward=0")
+	}
 	return errors.Join(err, forwardErr)
 }
 
@@ -584,20 +557,26 @@ func iptablesRules() (string, error) {
 	return out, err
 }
 
-func acceptMarked() error {
+// markedIn names the chain that needs our rule, or "", and whether it is there.
+func markedIn() (chain string, there bool) {
 	// Without an answer nothing is added. If something drops packets then, VMs
 	// have no internet and the proof fails.
 	have, _ := iptablesRules()
-	chain := ""
 	switch {
 	case strings.Contains(have, "-N DOCKER-USER"):
 		chain = "DOCKER-USER"
 	case strings.Contains(have, "-P FORWARD DROP"), strings.Contains(have, "-A FORWARD "):
 		chain = "FORWARD"
 	default:
-		return nil
+		return "", true
 	}
-	if _, err := run("", "iptables", append([]string{"-w", "-C", chain}, marked...)...); err == nil {
+	_, err := run("", "iptables", append([]string{"-w", "-C", chain}, marked...)...)
+	return chain, err == nil
+}
+
+func acceptMarked() error {
+	chain, there := markedIn()
+	if there {
 		return nil
 	}
 	_, err := run("", "iptables", append([]string{"-w", "-I", chain, "1"}, marked...)...)
