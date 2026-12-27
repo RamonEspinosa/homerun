@@ -1,6 +1,6 @@
 # Updates and recovery
 
-On Linux, a machine keeps `homerun` current by itself, and also the VM image, if a newer one is published for it: there are images for Intel and AMD, none for ARM, and no schedule. GitHub's runner, the only part that must stay current, [comes from GitHub instead](runner-updates.md), and `homerun status` warns if that does not work. A machine takes only what is on a list that the owner of this project, its maintainer, has [signed](signing.md).
+On Linux, a machine keeps `homerun` current by itself, and also the VM image, if a newer one is published for its kind: the signed list names the kinds, `x86_64` for Intel and AMD and `arm64` for ARM. There is no schedule. GitHub's runner, the only part that must stay current, [comes from GitHub instead](runner-updates.md), and `homerun status` warns if that does not work. A machine takes only what is on a list that the owner of this project, its maintainer, has [signed](signing.md).
 
 **Turn it off** with `homerun config updates off`. `homerun update` does the same by hand at any time.
 
@@ -62,8 +62,12 @@ A program built from changed or unpublished source is never replaced automatical
 
 ```sh
 image/build.sh --without-runner && image/test/run.sh && python3 -I image/sources.py collect
-mise exec -- release/publish.sh --image x86_64 --program v0.1.0
+mise exec -- release/publish.sh --image arm64,x86_64 --program v0.1.0
 ```
+
+The image for the other kind of machine is [built and tested there](../image/README.md#an-image-for-both-kinds-of-machines), and copied here before the second line.
+
+**A list has one version of the image, for all kinds of machines that it names.** Each machine takes only the one of its own kind. If the list has none for it, the machine keeps its image, also one that was built on it, and `homerun status` does not complain. An image that you built is replaced once a newer version for its kind is on the list.
 
 Machines [get GitHub's runner by themselves](runner-updates.md), so there is no need to publish often. A list is valid for 60 days; after that, machines take nothing from it and go on with what they have.
 

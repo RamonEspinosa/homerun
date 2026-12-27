@@ -3,9 +3,13 @@
 # this project's own repo. Machines take only what release/index.json lists, and
 # only if the owner has signed that list.
 #
-#   release/publish.sh [--program vX.Y.Z] [--image x86_64]            # dry run
-#   release/publish.sh [--program vX.Y.Z] [--image x86_64] --publish
+#   release/publish.sh [--program vX.Y.Z] [--image arm64,x86_64]            # dry run
+#   release/publish.sh [--program vX.Y.Z] [--image arm64,x86_64] --publish
 #   release/publish.sh --renew --publish    # the same versions, valid for longer
+#
+# --image names the kinds of machines. The list has one version of the image for all of
+# them, so publish them together. --only, with --image, leaves out a kind that the
+# list has now: its machines keep their image, and new ones have to build theirs.
 #
 # --without-image, with --program or --renew, takes the image off the list. Then the
 # signer has to choose that, too.
@@ -17,19 +21,24 @@
 #
 # Build and test the image first: image/build.sh --without-runner, image/test/run.sh.
 # Then collect its source: image/sources.py collect. An image is refused if any of that
-# is missing, or if GitHub's runner is in it.
+# is missing, or if GitHub's runner is in it. One for another kind of machine is built and
+# tested there, and its folder copied into out/ here: see image/README.md.
 set -euo pipefail
 
 die() { printf 'publish: %s\n' "$*" >&2; exit 1; }
 
 repo_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_dir"
-version= arches= publish= renew= without=
+version= arches= only= publish= renew= without=
 days=60 # for which a list is valid; publish something, or --renew, before that
 while [ $# -gt 0 ]; do
   case $1 in
     --program) version=${2:-}; [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "write the version as v1.2.3"; shift 2 ;;
-    --image) arches=${2:-}; [ "$arches" = x86_64 ] || die "only an image for x86_64 is published for now: the licences and sources are collected for that one"; shift 2 ;;
+    --image)
+      arches=${2:-}
+      [[ $arches =~ ^(arm64|x86_64|arm64,x86_64|x86_64,arm64)$ ]] || die "name the kinds of machines that the image is for: --image arm64,x86_64, or one of them"
+      shift 2 ;;
+    --only) only=1; shift ;;
     --publish) publish=1; shift ;;
     --renew) renew=1; shift ;;
     --without-image) without=1; shift ;;
@@ -40,6 +49,7 @@ done
 [ -z "$renew" ] || [ -z "$version$arches" ] || die "a new version renews the list anyway; leave out --renew"
 [ -z "$renew" ] || [ -f release/index.json ] || die "there is no list to renew"
 [ -z "$without" ] || [ -z "$arches" ] || die "--image and --without-image exclude each other"
+[ -z "$only" ] || [ -n "$arches" ] || die "--only goes with --image"
 [ -n "$version$arches$renew" ] || die "nothing to publish; see --help"
 for tool in gh git python3 sha256sum; do command -v "$tool" >/dev/null || die "'$tool' is missing"; done
 
@@ -88,22 +98,39 @@ if [ -n "$arches" ]; then
   image_version=$(sed -n 's/^IMAGE_VERSION=//p' image/versions.env)
   image_tag=image-$image_version
   free_tag "$image_tag"
+  # A kind of machine must not lose its image because somebody forgot it.
+  lost=$(python3 -I - "$arches" <<'PY'
+import json, os, sys
+if os.path.exists("release/index.json"):
+    with open("release/index.json") as f:
+        there = (json.load(f).get("image") or {}).get("manifests", {})
+    print(",".join(sorted(there.keys() - set(sys.argv[1].split(",")))))
+PY
+  )
+  [ -z "$lost" ] || [ -n "$only" ] ||
+    die "the list has an image for $lost, too, and one version for all. Without it, new machines of that kind would have to build theirs. Publish it together with this one, as --image arm64,x86_64, or add --only if you want to leave it out"
+  [ -n "$lost" ] || [ -z "$only" ] || die "the list has no image for other machines, so leave out --only"
   mkdir "$work/image"
-  arch=$arches from=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out/$arches
-  for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
-    [ -f "$from/$f" ] || die "$from/$f is missing; run image/build.sh --without-runner $arch"
+  out=${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}/out
+  for arch in ${arches//,/ }; do
+    for f in vmlinux rootfs.img manifest.json kernel.config packages.txt; do
+      [ -f "$out/$arch/$f" ] || die "$out/$arch/$f is missing; run image/build.sh --without-runner $arch"
+    done
   done
   # No build and no sources.py may change these files until they are uploaded.
-  exec 9>"$from/../../lock"
+  exec 9>"$out/../lock"
   flock -n 9 || die "a build is running"
-  ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
-  ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
-  ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
-  ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
-  cp "$from/manifest.json" "$work/image/manifest-$arch.json"
-  # It reads all of it, compares it with what the image was made of, and says what is missing.
-  python3 -I image/sources.py check || die "without its complete source and notices, the image is not published"
-  ln -s "$from/sources/"* "$work/image/"
+  for arch in ${arches//,/ }; do
+    from=$out/$arch
+    ln -s "$from/vmlinux" "$work/image/vmlinux-$arch" # links, because the files are large
+    ln -s "$from/rootfs.img" "$work/image/rootfs-$arch.img"
+    ln -s "$from/kernel.config" "$work/image/kernel-$arch.config"
+    ln -s "$from/packages.txt" "$work/image/packages-$arch.txt"
+    cp "$from/manifest.json" "$work/image/manifest-$arch.json"
+    # It reads all of it, compares it with what the image was made of, and says what is missing.
+    python3 -I image/sources.py check "$arch" || die "without its complete source and notices, the image for $arch is not published"
+    ln -s "$from/sources/"* "$work/image/"
+  done
   cp LICENSE image/SOURCES.md "$work/image/"
   cp image/rootfs/usr/share/doc/qemu/COPYING "$work/image/GPL-2.0.txt"
   cp image/rootfs/usr/share/doc/qemu/COPYING.LIB "$work/image/LGPL-2.1.txt"
@@ -199,13 +226,17 @@ PY
 
 [ -z "$version" ] || upload "$version" "$name $version" "$work/program" "Installed by \`$name update\`, which checks it against the signed release/index.json."
 [ -z "$arches" ] || upload "$image_tag" "homerun job image $image_version" "$work/image" \
-"The virtual machine that jobs run in, for x86_64. \`homerun setup\` downloads it and checks it against the signed release/index.json.
+"The virtual machine that jobs run in, for ${arches/,/ and }. \`homerun setup\` downloads it and checks it against the signed release/index.json.
 
 It is built from Ubuntu packages and from others. It is not made or endorsed by Canonical or Docker. GitHub's runner is not in it: each machine gets that from GitHub, and checks it.
 
-Each part has its own licence: SOURCES.md says which, and THIRD-PARTY.txt has those of the parts of single programs. The complete source of the parts under the GPL and LGPL is in this release. To unpack it: \`cat sources-x86_64.tar.* | tar -x\`."
+Each part has its own licence: SOURCES.md says which, and THIRD-PARTY.txt has those of the parts of single programs. The complete source of the parts under the GPL and LGPL is in this release, for each kind of machine. To unpack it: $(for arch in ${arches//,/ }; do printf '`cat sources-%s.tar.* | tar -x` ' "$arch"; done)"
 
 echo
+if [ -n "$only" ]; then
+  echo "THE LIST LOSES ITS VM IMAGE FOR $lost. Those machines keep the one they have, but get no newer one."
+  echo
+fi
 if [ -n "$without" ]; then
   echo "THE VM IMAGE IS TAKEN OFF THE LIST. Machines keep the one they have, but get no newer one."
   echo

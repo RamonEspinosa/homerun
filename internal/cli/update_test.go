@@ -187,6 +187,31 @@ func TestSetupRefusesAWrongImage(t *testing.T) {
 	}
 }
 
+// Whether a machine can download its image or has to build it, the signed list decides.
+func TestSetupGoesByTheListForItsKindOfMachine(t *testing.T) {
+	m, srv := published(t)
+	program := srv.Program("v2", time.Unix(2000, 0), map[string][]byte{app.Name: []byte("v2"), app.Name + "-root": []byte("v2")})
+	srv.Publish(release.Index{Program: program, Image: srv.ImageFor([]string{fake.Other()}, "2027.01.01", image.OldestContract, []byte("disk"))})
+	out, ok := m.getImage()
+	if ok {
+		t.Error("setup would go on without an image")
+	}
+	m.want(out, "no published image fits this machine")
+	m.want(out, "image/build.sh")
+	srv.Publish(release.Index{Program: program, Image: srv.ImageFor([]string{fake.Other(), image.Arch()}, "2027.02.01", image.OldestContract, []byte("disk"))})
+	if out, ok = m.getImage(); !ok {
+		t.Error("it was not installed")
+	}
+	m.want(out, "version 2027.02.01 downloaded and checked")
+	// Both texts are for all machines, and must not claim more than the list may say.
+	for _, args := range [][]string{{"setup", "--dry-run"}, {"update", "--help"}} {
+		out, _ := m.run("", args...)
+		if strings.Contains(out, "none is published") || strings.Contains(out, "Intel") {
+			t.Errorf("%v: %s", args, out)
+		}
+	}
+}
+
 // buildImage is what image/build.sh would leave.
 func (m machine) buildImage(version string) {
 	from, _ := image.BuildDir()

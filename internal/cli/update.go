@@ -114,7 +114,7 @@ are done and the new version has shown that it works. If it does not, the versio
 before is put back. A version that changes the parts installed for root is only
 installed by this command, which then asks for sudo.
 
-Images are published for Intel and AMD only. On ARM, build one with image/build.sh.
+If no VM image is published for this kind of machine, build one with image/build.sh.
 For a Mac nothing is published: use --source, and setup --refresh-images.
 
 With --source, this gets the newest source and builds it here. No signature protects

@@ -27,6 +27,8 @@ def sha(raw):
 
 
 class SourcesTest(unittest.TestCase):
+    ARCH, LINUX, DEB = "x86_64", "x86_64", "amd64"
+
     def setUp(self):
         self.dir = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.dir)
@@ -49,9 +51,9 @@ class SourcesTest(unittest.TestCase):
         self.keyring = self.gpg("--export")
 
         self.pins, v = {}, self.archive.versions()
-        for path, (url, _) in self.sources.kernel_files(v).items():
+        for path, (url, _) in self.sources.kernel_files(v, self.ARCH).items():
             self.web[url] = path.encode()
-        for name, path in (("KERNEL_SHA256", f"kernel/linux-{v['KERNEL_VERSION']}.tar.xz"), ("KERNEL_CONFIG_SHA256_x86_64", "kernel/base.config"),
+        for name, path in (("KERNEL_SHA256", f"kernel/linux-{v['KERNEL_VERSION']}.tar.xz"), ("KERNEL_CONFIG_SHA256_" + self.LINUX, "kernel/base.config"),
                            ("KERNEL_CONFIG_LICENSE_SHA256", "kernel/firecracker-LICENSE"), ("KERNEL_CONFIG_NOTICE_SHA256", "kernel/firecracker-NOTICE")):
             self.pins[name] = sha(path.encode())
         base = io.BytesIO()
@@ -113,7 +115,7 @@ class SourcesTest(unittest.TestCase):
                 t.addfile(m, io.BytesIO(raw))
 
     def sources_txt(self, old, new):
-        with open(os.path.join(self.work, "out/x86_64/sources.txt")) as f:
+        with open(os.path.join(self.work, "out", self.ARCH, "sources.txt")) as f:
             text = f.read()
         self.assertIn(old, text)
         self.leave("sources.txt", text.replace(old, new))
@@ -146,7 +148,7 @@ class SourcesTest(unittest.TestCase):
 
     def build(self, v):
         """What image/build.sh leaves."""
-        out = os.path.join(self.work, "out/x86_64")
+        out = os.path.join(self.work, "out", self.ARCH)
         os.makedirs(out)
         doc = os.path.join(self.image, "rootfs/usr/share/doc")
         notices = ""
@@ -162,13 +164,13 @@ class SourcesTest(unittest.TestCase):
             self.leave(name, text)
 
     def manifest(self, v, **other):
-        return json.dumps({"contract": 2, "runner": {"version": v["RUNNER_VERSION"], "size": 7, "sha256": v["RUNNER_SHA256_amd64"]}} | other)
+        return json.dumps({"contract": 2, "arch": self.ARCH, "runner": {"version": v["RUNNER_VERSION"], "size": 7, "sha256": v["RUNNER_SHA256_" + self.DEB]}} | other)
 
     def inputs(self):
         return "".join(f"{s}  {n}\n" for n, s in self.sources.inputs().items())
 
     def leave(self, name, text):
-        out = os.path.join(self.work, "out/x86_64")
+        out = os.path.join(self.work, "out", self.ARCH)
         with open(os.path.join(out, name), "w") as f:
             f.write(text)
         with open(os.path.join(out, "build.sha256"), "w") as f:
@@ -176,26 +178,26 @@ class SourcesTest(unittest.TestCase):
 
     def refused(self, text, run=None):
         with self.assertRaises(SystemExit) as e:
-            (run or (lambda: self.sources.check(self.work)))()
+            (run or (lambda: self.sources.check(self.work, self.ARCH)))()
         self.assertIn(text, str(e.exception))
 
     def collect(self, size=PIECE):
-        self.sources.collect(self.work, size)
+        self.sources.collect(self.work, self.ARCH, size)
 
     def pieces(self):
-        d = os.path.join(self.work, "out/x86_64/sources")
+        d = os.path.join(self.work, "out", self.ARCH, "sources")
         return [os.path.join(d, n) for n in sorted(os.listdir(d))]
 
     def test_complete(self):
         self.collect()
-        self.sources.check(self.work)
+        self.sources.check(self.work, self.ARCH)
         pieces = self.pieces()
         self.assertGreater(len(pieces), 2)
         self.assertTrue(all(os.path.getsize(p) == PIECE for p in pieces[:-1]))
         # As a person unpacks it, by the words in the release.
         there = os.path.join(self.dir, "there")
         os.mkdir(there)
-        subprocess.run(["sh", "-c", 'cat "$1"/sources-x86_64.tar.* | tar -x -C "$2"', "_", os.path.dirname(pieces[0]), there], check=True)
+        subprocess.run(["sh", "-c", 'cat "$1"/sources-"$3".tar.* | tar -x -C "$2"', "_", os.path.dirname(pieces[0]), there, self.ARCH], check=True)
         for path in ("README", "kernel/kernel.config", "ubuntu/qemu_10-1/qemu_10-1.dsc", "ubuntu/glibc_2.43-1/glibc_2.43-1.tar.xz",
                      "ubuntu/glibc_2.43-2/glibc_2.43-2.tar.xz", "go/github.com_Some_part@v1.0.0.zip", "build/builder/kernel.sh", "build/kernel/job.config"):
             self.assertTrue(os.path.getsize(os.path.join(there, path)), path)
@@ -225,7 +227,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_source_that_the_image_needs_since(self):
         self.collect()
-        out = os.path.join(self.work, "out/x86_64/sources.txt")
+        out = os.path.join(self.work, "out", self.ARCH, "sources.txt")
         with open(out) as f:
             text = f.read()
         self.leave("sources.txt", text + "less\t9-1\tless\t9-1\t\t\n")
@@ -235,7 +237,7 @@ class SourcesTest(unittest.TestCase):
         at = "ubuntu/bash_5.3-1/bash_5.3-1"
         self.collect()
         self.rewrite(lambda files: None)
-        self.sources.check(self.work)  # writing it again alone changes nothing
+        self.sources.check(self.work, self.ARCH)  # writing it again alone changes nothing
 
         def comment(files):
             files[at + ".dsc"] = b"Comment: x\n" + files[at + ".dsc"]
@@ -267,7 +269,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_list_of_checksums(self):
         self.collect()
-        path = os.path.join(self.work, "out/x86_64/sources.sha256")
+        path = os.path.join(self.work, "out", self.ARCH, "sources.sha256")
         with open(path) as f:
             text = f.read()
         with open(path, "w") as f:
@@ -283,7 +285,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_static_programs_name_their_parts(self):
         qemu, tini = "glibc (= 2.43-1), glib2.0 (= 2.88-1)", "0.19-6\ttini\t0.19-6\tglibc (= 2.43-1)"
-        with open(os.path.join(self.work, "out/x86_64/sources.txt")) as f:
+        with open(os.path.join(self.work, "out", self.ARCH, "sources.txt")) as f:
             good = f.read()
         for old, new, want in ((qemu, "glibc (= 2.43-1)", "which glib2.0 is compiled into qemu-user"),
                                (qemu, "glib2.0 (= 2.88-1)", "which glibc is compiled into qemu-user"),
@@ -303,7 +305,7 @@ class SourcesTest(unittest.TestCase):
         self.write("ignored.swp", "private")
         self.write("untracked", "private")
         self.collect()
-        self.sources.check(self.work)
+        self.sources.check(self.work, self.ARCH)
 
         def look(files):
             self.assertIn("build/vm.py", files)
@@ -331,13 +333,13 @@ class SourcesTest(unittest.TestCase):
         self.refused("99 pieces", lambda: self.collect(1000))
 
     def test_unknown_source(self):
-        with open(os.path.join(self.work, "out/x86_64/sources.txt"), "a") as f:
+        with open(os.path.join(self.work, "out", self.ARCH, "sources.txt"), "a") as f:
             f.write("less\t9-1\tless\t9-1\t\t\n")
         self.refused("less 9-1", self.collect)
 
     def test_other_build(self):
         self.collect()
-        with open(os.path.join(self.work, "out/x86_64/rootfs.img"), "w") as f:
+        with open(os.path.join(self.work, "out", self.ARCH, "rootfs.img"), "w") as f:
             f.write("another disk")
         self.refused("rootfs.img is missing or from another build")
 
@@ -356,7 +358,7 @@ class SourcesTest(unittest.TestCase):
             self.refused(f"the kernel was built with another {name}")
             self.refused(f"the rootfs was built with another {name}")
             self.write(name, text)
-        self.sources.check(self.work)
+        self.sources.check(self.work, self.ARCH)
 
     def test_same_inputs_as_the_build_notes(self):
         with open(os.path.join(self.image, "build.sh")) as f:
@@ -366,7 +368,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_another_notice_in_the_image(self):
         self.collect()
-        with open(os.path.join(self.work, "out/x86_64/licences.txt")) as f:
+        with open(os.path.join(self.work, "out", self.ARCH, "licences.txt")) as f:
             text = f.read()
         self.leave("licences.txt", re.sub(r"\S+(  qemu/COPYING\n)", sha(b"other") + r"\1", text))
         self.refused("qemu/COPYING in the image is another one than in this source")
@@ -378,7 +380,7 @@ class SourcesTest(unittest.TestCase):
 
     def test_missing_notice(self):
         self.collect()
-        path = os.path.join(self.work, "out/x86_64/licences.txt")
+        path = os.path.join(self.work, "out", self.ARCH, "licences.txt")
         with open(path) as f:
             text = f.read()
         self.leave("licences.txt", "".join(line for line in text.splitlines(True) if "THIRD-PARTY" not in line))
@@ -395,12 +397,17 @@ class SourcesTest(unittest.TestCase):
         self.leave("files.txt", "")
         self.refused("files.txt does not say")
         self.leave("files.txt", agent + "usr/bin/Runner\nopt/actions-runner-notes\n")
-        self.sources.check(self.work)
+        self.sources.check(self.work, self.ARCH)
         v = self.archive.versions()
         for wrong in ({"contract": 1}, {"runner": None}, {"runner_version": "2.1.0"}, {"runner": {"version": v["RUNNER_VERSION"], "size": 7, "sha256": "0" * 64}},
-                      {"runner": {"version": v["RUNNER_VERSION"], "sha256": v["RUNNER_SHA256_amd64"]}}):
+                      {"runner": {"version": v["RUNNER_VERSION"], "sha256": v["RUNNER_SHA256_" + self.DEB]}}):
             self.leave("manifest.json", self.manifest(v, **wrong))
             self.refused("does not name GitHub's runner")
+
+    def test_image_for_another_machine(self):
+        self.collect()
+        self.leave("manifest.json", self.manifest(self.archive.versions(), arch="riscv64"))
+        self.refused("has an image for riscv64, not " + self.ARCH)
 
     def test_notices_for_other_versions(self):
         self.collect()
@@ -415,6 +422,24 @@ class SourcesTest(unittest.TestCase):
     def test_wrong_checksum(self):
         self.web[f"https://snapshot.ubuntu.com/ubuntu/{self.now}/pool/bash/bash_5.3-1.tar.xz"] += b"X"
         self.refused("checksum mismatch", self.collect)
+
+
+class ArmTest(SourcesTest):
+    """All of it again: an image for ARM is checked as strictly."""
+    ARCH, LINUX, DEB = "arm64", "aarch64", "arm64"
+
+    def test_not_the_files_of_the_other_kind(self):
+        # The base configuration and the runner are not the same ones, and nothing takes one for the other.
+        v = self.archive.versions()
+        arm, x86 = (self.sources.kernel_files(v, a)["kernel/base.config"] for a in ("arm64", "x86_64"))
+        self.assertNotEqual(arm, x86)
+        self.assertIn("-aarch64-", arm[0])
+        self.collect()
+        self.leave("manifest.json", self.manifest(v, runner={"version": v["RUNNER_VERSION"], "size": 7, "sha256": v["RUNNER_SHA256_amd64"]}))
+        self.refused("does not name GitHub's runner")
+        self.leave("manifest.json", self.manifest(v))
+        os.rename(os.path.join(self.work, "out/arm64"), os.path.join(self.work, "out/x86_64"))
+        self.refused("has an image for arm64, not x86_64", lambda: self.sources.check(self.work, "x86_64"))
 
 
 if __name__ == "__main__":

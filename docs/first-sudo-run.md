@@ -20,7 +20,7 @@ No firewall rule of ours survives a restart by itself.
 
 ## 1. Set up
 
-First do steps 1 to 3 of the [quick start](../README.md#quick-start), which end with a VM image. Then paste this into a terminal on the Pi, in the folder you cloned:
+First do steps 1 to 3 of the [quick start](../README.md#quick-start). Step 3, the VM image, is only for you if step 2 said so. Then paste this into a terminal on the Pi, in the folder you cloned:
 
 ```sh
 ./install && ~/.local/bin/homerun setup

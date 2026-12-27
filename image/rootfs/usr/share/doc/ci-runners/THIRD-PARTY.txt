@@ -1,5 +1,6 @@
 Programs in this image contain parts of the projects below, each under its own
-licence. image/notices.py made this list from the programs for x86_64.
+licence. image/notices.py made this list from the programs for x86_64 and
+arm64.
 GitHub's runner is not in the published image, so its parts are not in this list.
 
 DOCKER_CE_VERSION=5:29.10.2-1~ubuntu.26.04~resolute

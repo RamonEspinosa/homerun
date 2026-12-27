@@ -1,8 +1,12 @@
 #!/usr/bin/env python3
 """Collect the source that must be published with an image, and check it.
 
-    python3 -I image/sources.py collect    download it, after image/build.sh x86_64
-    python3 -I image/sources.py check      say whether all of it is there; no internet
+    python3 -I image/sources.py collect [arm64|x86_64]    download it, after image/build.sh
+    python3 -I image/sources.py check [arm64|x86_64]      say whether all of it is there; no internet
+
+Without a name, it is for the image of this machine's kind. One that was built on
+another machine can be collected here, too: its folder belongs into out/, and this
+source must be the one that it was built from.
 
 It ends up in sources/ beside the built image, as one tar in pieces that a GitHub
 release takes. In it are the kernel with its configuration, the source packages of
@@ -23,6 +27,7 @@ import io
 import json
 import lzma
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -34,7 +39,8 @@ sys.dont_write_bytecode = True  # nothing may appear in the source folder
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from archive import HERE, Suite, die, fetch, need, stanzas, sums, versions
 
-ARCH = "x86_64"  # the only kind of machine that an image is published for
+# The kinds of machines that an image is published for, and their names at Linux and at Ubuntu.
+ARCHES = {"arm64": ("aarch64", "arm64"), "x86_64": ("x86_64", "amd64")}
 PIECE = 1900 << 20  # a file of a GitHub release must be smaller than 2 GiB
 # These come from Docker, under the Apache licence. What is in them is in THIRD-PARTY.txt.
 NOT_UBUNTU = {"docker-ce": "DOCKER_CE_VERSION", "docker-ce-cli": "DOCKER_CE_VERSION", "containerd.io": "CONTAINERD_VERSION",
@@ -127,15 +133,15 @@ def go_sources():
     return [line.split() for line in text(HERE, "go-sources.txt").splitlines() if line and line[0] != "#"]
 
 
-def kernel_files(v):
+def kernel_files(v, arch):
     """{place in the archive: (address, SHA-256)}"""
-    line = v["KERNEL_VERSION"].rpartition(".")[0]
+    line, linux = v["KERNEL_VERSION"].rpartition(".")[0], ARCHES[arch][0]
     raw = f"https://raw.githubusercontent.com/firecracker-microvm/firecracker/{v['KERNEL_CONFIG_TAG']}/"
     return {
         f"kernel/linux-{v['KERNEL_VERSION']}.tar.xz":
             (f"https://cdn.kernel.org/pub/linux/kernel/v{line.split('.')[0]}.x/linux-{v['KERNEL_VERSION']}.tar.xz", v["KERNEL_SHA256"]),
         "kernel/base.config":
-            (f"{raw}resources/guest_configs/microvm-kernel-ci-{ARCH}-{line}.config", v["KERNEL_CONFIG_SHA256_" + ARCH]),
+            (f"{raw}resources/guest_configs/microvm-kernel-ci-{linux}-{line}.config", v["KERNEL_CONFIG_SHA256_" + linux]),
         "kernel/firecracker-LICENSE": (raw + "LICENSE", v["KERNEL_CONFIG_LICENSE_SHA256"]),
         "kernel/firecracker-NOTICE": (raw + "NOTICE", v["KERNEL_CONFIG_NOTICE_SHA256"]),
     }
@@ -206,12 +212,12 @@ class Pieces(io.RawIOBase):
         super().close()
 
 
-def collect(work, size):
+def collect(work, arch, size):
     need("gpgv")
-    v, out = versions(), os.path.join(work, "out", ARCH)
+    v, out = versions(), os.path.join(work, "out", arch)
     for name in ("sources.txt", "kernel.config", "rootfs.img"):
         if not os.path.exists(os.path.join(out, name)):
-            die(f"{name} is missing; run image/build.sh {ARCH}")
+            die(f"{name} is missing; run image/build.sh {arch}")
     wanted = packages(text(out, "sources.txt"), v)
     store = os.path.join(work, "downloads", "sources")
     os.makedirs(store, exist_ok=True)
@@ -231,7 +237,7 @@ def collect(work, size):
     ubuntu = {}
     for (name, version), (at, files) in find(wanted, v, keyring).items():
         ubuntu |= {folder(name, version) + f: (f"{at}/{f}", s) for f, s in files.items()}
-    jobs = kernel_files(v) | ubuntu
+    jobs = kernel_files(v, arch) | ubuntu
     for module, version, s in go_sources():
         escaped = re.sub("[A-Z]", lambda m: "!" + m[0].lower(), module)
         jobs[f"go/{module.replace('/', '_')}@{version}.zip"] = f"https://proxy.golang.org/{escaped}/@v/{version}.zip", s
@@ -256,9 +262,9 @@ def collect(work, size):
         m.uname = m.gname = ""
         return m
 
-    with Pieces(os.path.join(end + ".new", f"sources-{ARCH}.tar"), size) as pieces:
+    with Pieces(os.path.join(end + ".new", f"sources-{arch}.tar"), size) as pieces:
         with tarfile.open(fileobj=pieces, mode="w|", format=tarfile.PAX_FORMAT) as t:
-            readme = README.format(version=v["IMAGE_VERSION"], arch=ARCH).encode()
+            readme = README.format(version=v["IMAGE_VERSION"], arch=arch).encode()
             m = tarfile.TarInfo("README")
             m.size = len(readme)
             t.addfile(m, io.BytesIO(readme))
@@ -303,29 +309,32 @@ class Joined(io.RawIOBase):
         super().close()
 
 
-def pieces_of(end):
+def pieces_of(end, arch):
     names = sorted(os.listdir(end)) if os.path.isdir(end) else []
     if not names:
-        die("the sources are missing; run image/sources.py collect")
-    if names != [f"sources-{ARCH}.tar.{i + 1:02d}" for i in range(len(names))]:
+        die(f"the sources are missing; run image/sources.py collect {arch}")
+    if names != [f"sources-{arch}.tar.{i + 1:02d}" for i in range(len(names))]:
         die("the pieces of the sources are not complete: " + ", ".join(names))
     return [os.path.join(end, n) for n in names]
 
 
-def check(work):
-    v, out = versions(), os.path.join(work, "out", ARCH)
+def check(work, arch):
+    v, out = versions(), os.path.join(work, "out", arch)
     bad = []
     # The image and its lists come from one build, and its notices are the ones here.
     try:
         listed = dict(reversed(line.split()) for line in text(out, "build.sha256").splitlines())
     except (OSError, ValueError):
-        die(f"build.sha256 is missing or damaged; run image/build.sh {ARCH}")
+        die(f"build.sha256 is missing or damaged; run image/build.sh {arch}")
     for name in ("vmlinux", "rootfs.img", "kernel.config", "packages.txt", "sources.txt", "licences.txt", "files.txt", "kernel.inputs", "rootfs.inputs", "manifest.json"):
         path = os.path.join(out, name)
         if not os.path.exists(path) or sha(path) != listed.get(name):
             bad.append(f"{name} is missing or from another build")
     if bad:
         die("; ".join(bad))
+    manifest = json.loads(text(out, "manifest.json"))
+    if manifest.get("arch") != arch:
+        die(f"{out} has an image for {manifest.get('arch')}, not {arch}")
     now = inputs()
     for part in ("kernel", "rootfs"):
         made_from = dict(reversed(line.split()) for line in text(out, part + ".inputs").splitlines())
@@ -341,10 +350,9 @@ def check(work):
         bad.append("files.txt does not say what is in the image")
     if any(map(RUNNER.match, files)):
         bad.append("the image contains GitHub's runner, which must not be passed on; build it with image/build.sh --without-runner")
-    manifest = json.loads(text(out, "manifest.json"))
     first = manifest.get("runner") or {}
     if manifest.get("contract") != 2 or "runner_version" in manifest or type(first.get("size")) is not int or \
-            (first.get("version"), first.get("sha256")) != (v["RUNNER_VERSION"], v["RUNNER_SHA256_amd64"]):
+            (first.get("version"), first.get("sha256")) != (v["RUNNER_VERSION"], v["RUNNER_SHA256_" + ARCHES[arch][1]]):
         bad.append(f"manifest.json does not name GitHub's runner {v['RUNNER_VERSION']} with its checksum, for machines to get; "
                    "build the image with image/build.sh --without-runner")
     notices = dict(reversed(line.split()) for line in text(out, "licences.txt").splitlines())
@@ -361,16 +369,16 @@ def check(work):
             bad.append(f"THIRD-PARTY.txt is not for {name}={v[name]}; run image/notices.py")
 
     # Everything that has to be in the archive, with its checksum if that is known here.
-    want = {name: s for name, (_, s) in kernel_files(v).items()}
+    want = {name: s for name, (_, s) in kernel_files(v, arch).items()}
     want |= {name: sha(path) for name, path in own.items()}
     want |= {f"go/{m.replace('/', '_')}@{version}.zip": s for m, version, s in go_sources()}
     want |= {"README": None, "kernel/kernel.config": listed["kernel.config"]}
     wanted = packages(text(out, "sources.txt"), v)
-    pieces = pieces_of(os.path.join(out, "sources"))
+    pieces = pieces_of(os.path.join(out, "sources"), arch)
     try:
         signed = dict(reversed(line.split()) for line in text(out, "sources.sha256").splitlines())
     except (OSError, ValueError):
-        die("sources.sha256 is missing or damaged; run image/sources.py collect")
+        die(f"sources.sha256 is missing or damaged; run image/sources.py collect {arch}")
     have, described = {}, {}
     with io.BufferedReader(Joined(pieces), 1 << 20) as whole:
         try:
@@ -394,7 +402,7 @@ def check(work):
         at = folder(name, version)
         listed_here = {f: s for f, s in signed.items() if f.startswith(at)}
         if not any(f.endswith(".dsc") for f in listed_here) or len(listed_here) < 2:
-            bad.append(f"sources.sha256 does not list the source of {name} {version}; run image/sources.py collect")
+            bad.append(f"sources.sha256 does not list the source of {name} {version}; run image/sources.py collect {arch}")
         want |= listed_here
         files = described.get((name, version, at))
         if not files:
@@ -409,14 +417,18 @@ def check(work):
     bad += [f"{name} does not belong in the sources" for name in sorted(have.keys() - want.keys())]
     if bad:
         die("\n  ".join(["this image must not be published:", *bad]))
-    print(f"the sources are complete: {len(wanted)} source packages, the kernel and {len(go_sources())} other parts")
+    print(f"the sources are complete: {len(wanted)} source packages, the kernel and {len(go_sources())} other parts, for {arch}")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("what", choices=("collect", "check"))
+    parser.add_argument("arch", nargs="?", default=platform.machine(), metavar="arm64|x86_64")
     parser.add_argument("--piece", type=int, default=PIECE, metavar="BYTES", help="size of a piece, at most %(default)s")
     args = parser.parse_args()
+    arch = {"aarch64": "arm64", "amd64": "x86_64"}.get(args.arch, args.arch)
+    if arch not in ARCHES:
+        parser.error(f"an image is published for {' and '.join(ARCHES)}, not for {arch}")
     if not 0 < args.piece <= PIECE:
         parser.error("a GitHub release does not take such pieces")
     work = os.environ.get("HOMERUN_BUILD_DIR") or os.path.expanduser("~/.cache/homerun-build")
@@ -427,8 +439,8 @@ def main():
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except OSError:
                 die("a build is running")
-            collect(work, args.piece)
-    check(work)
+            collect(work, arch, args.piece)
+    check(work, arch)
 
 
 if __name__ == "__main__":

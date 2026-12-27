@@ -29,7 +29,9 @@ from archive import HERE, Suite, dearmor, die, fetch, fetch_any, need, stanzas, 
 
 OUT = os.path.join(HERE, "rootfs/usr/share/doc/ci-runners/THIRD-PARTY.txt")
 GO_SOURCES = os.path.join(HERE, "go-sources.txt")
-ARCH = "amd64"  # the only kind of machine that an image is published for
+# The kinds of machines that an image is published for. The programs for them can have
+# different parts, so the lists are for all of them together.
+ARCHES = ("amd64", "arm64")
 # What the list depends on. The build of the image compares these, too.
 VERSIONS = ("DOCKER_CE_VERSION", "CONTAINERD_VERSION", "BUILDX_VERSION", "COMPOSE_VERSION", "GH_VERSION", "YQ_VERSION")
 LICENCE = re.compile(r"(^|[-_.])(licen[cs]es?|copying|copyright|notices?|patents)([-_.]|$)|^thirdpartynotices", re.I)
@@ -117,13 +119,13 @@ def go_modules(modules, notices):
 
 # --- All of it --------------------------------------------------------------------
 
-def docker_packages(v, work):
-    """Unpacks Docker's packages in the versions of the image."""
+def docker_packages(v, arch, work):
+    """Unpacks Docker's packages in the versions of the image, for one kind of machine."""
     key = fetch("https://download.docker.com/linux/ubuntu/gpg", v["DOCKER_KEY_SHA256"])
     suite = Suite("https://download.docker.com/linux/ubuntu", v["UBUNTU_SUITE"], dearmor(key.decode()))
     want = {"docker-ce": v["DOCKER_CE_VERSION"], "docker-ce-cli": v["DOCKER_CE_VERSION"], "containerd.io": v["CONTAINERD_VERSION"],
             "docker-buildx-plugin": v["BUILDX_VERSION"], "docker-compose-plugin": v["COMPOSE_VERSION"]}
-    for p in stanzas(suite.read(f"stable/binary-{ARCH}/Packages").decode()):
+    for p in stanzas(suite.read(f"stable/binary-{arch}/Packages").decode()):
         if want.get(p["Package"]) == p["Version"]:
             deb = os.path.join(work, "package.deb")
             with open(deb, "wb") as f:
@@ -131,7 +133,7 @@ def docker_packages(v, work):
             subprocess.run(["dpkg-deb", "-x", deb, os.path.join(work, "docker")], check=True)
             del want[p["Package"]]
     if want:
-        die("Docker's archive lacks: " + ", ".join(want))
+        die(f"Docker's archive for {arch} lacks: " + ", ".join(want))
 
 
 def is_go(path):
@@ -143,26 +145,54 @@ def is_go(path):
     return True
 
 
+def programs_of(v, arch, work):
+    """Gets the programs for one kind of machine: the paths of those that are made with Go."""
+    os.mkdir(work)
+    docker_packages(v, arch, work)
+    github = "https://github.com"
+    archive = os.path.join(work, "gh.tar.gz")
+    with open(archive, "wb") as f:
+        f.write(fetch(f"{github}/cli/cli/releases/download/v{v['GH_VERSION']}/gh_{v['GH_VERSION']}_linux_{arch}.tar.gz", v["GH_SHA256_" + arch]))
+    os.mkdir(os.path.join(work, "gh"))
+    subprocess.run(["tar", "-xzf", archive, "-C", os.path.join(work, "gh"), "--no-same-owner"], check=True)
+    with open(os.path.join(work, "yq"), "wb") as f:
+        f.write(fetch(f"{github}/mikefarah/yq/releases/download/v{v['YQ_VERSION']}/yq_linux_{arch}", v["YQ_SHA256_" + arch]))
+    return [p for p in glob.glob(work + "/docker/**", recursive=True) + glob.glob(work + "/gh/*/bin/gh") + [work + "/yq"]
+            if os.path.isfile(p) and not os.path.islink(p) and is_go(p)]
+
+
+def together(programs):
+    """What each program was made of, on all kinds of machines: {name: modules}"""
+    found = {}
+    for arch, paths in programs.items():
+        for path in paths:
+            name, modules = os.path.basename(path), modules_of(path)
+            if not modules and name != "docker":
+                die(f"{name} for {arch} does not say what it was made of")
+            found.setdefault(name, set()).update(modules)
+    names = {arch: sorted(map(os.path.basename, paths)) for arch, paths in programs.items()}
+    if len({tuple(n) for n in names.values()}) != 1:
+        die(f"not the same programs for all machines: {names}")
+    return found
+
+
+def runc_version(programs):
+    """The packages do not say it. One licence text stands for all machines, so it must be the same."""
+    found = {re.search(r"\tmod\tgithub.com/opencontainers/runc\tv([\d.]+)", go("version", "-m", p))[1]
+             for paths in programs.values() for p in paths if p.endswith("/runc")}
+    if len(found) != 1:
+        die(f"not one version of runc for all machines: {sorted(found)}")
+    return found.pop()
+
+
 def main():
     need("go", "gpgv", "dpkg-deb", "tar")
     v, notices = versions(), Notices()
     number = lambda name: re.sub(r"^\d+:|-\d+~.*$", "", v[name])
     with tempfile.TemporaryDirectory() as work:
         print("getting the programs", file=sys.stderr)
-        docker_packages(v, work)
-        github = "https://github.com"
-        archive = os.path.join(work, "gh.tar.gz")
-        with open(archive, "wb") as f:
-            f.write(fetch(f"{github}/cli/cli/releases/download/v{v['GH_VERSION']}/gh_{v['GH_VERSION']}_linux_{ARCH}.tar.gz", v["GH_SHA256_" + ARCH]))
-        os.mkdir(os.path.join(work, "gh"))
-        subprocess.run(["tar", "-xzf", archive, "-C", os.path.join(work, "gh"), "--no-same-owner"], check=True)
-        with open(os.path.join(work, "yq"), "wb") as f:
-            f.write(fetch(f"{github}/mikefarah/yq/releases/download/v{v['YQ_VERSION']}/yq_linux_{ARCH}", v["YQ_SHA256_" + ARCH]))
-
-        programs = [p for p in glob.glob(work + "/docker/**", recursive=True) + glob.glob(work + "/gh/*/bin/gh") + [work + "/yq"]
-                    if os.path.isfile(p) and not os.path.islink(p) and is_go(p)]
-        found = {os.path.basename(p): modules_of(p) for p in programs}
-        runc = re.search(r"\tmod\tgithub.com/opencontainers/runc\tv([\d.]+)", go("version", "-m", next(p for p in programs if p.endswith("/runc"))))[1]
+        programs = {arch: programs_of(v, arch, os.path.join(work, arch)) for arch in ARCHES}
+        found, runc = together(programs), runc_version(programs)
         mains = {  # the projects themselves
             "Docker Engine": f"moby/moby/docker-v{number('DOCKER_CE_VERSION')}", "Docker CLI": f"docker/cli/v{number('DOCKER_CE_VERSION')}",
             "containerd": f"containerd/containerd/v{number('CONTAINERD_VERSION')}", "runc": f"opencontainers/runc/v{runc}",
@@ -176,9 +206,6 @@ def main():
                     notices.add(f"{name}, https://github.com/{repo} {tag}", raw)
                 elif file == "LICENSE":
                     die("no licence found in " + at)
-        for name, modules in found.items():
-            if not modules and name != "docker":
-                die(f"{name} does not say what it was made of")
         found["docker"] = modules_in(fetch(f"https://raw.githubusercontent.com/{mains['Docker CLI']}/vendor.mod").decode())
         print("getting the parts of " + ", ".join(sorted(found)), file=sys.stderr)
         root = go("env", "GOROOT").strip()
@@ -197,7 +224,7 @@ def main():
 
     line, thin = "=" * 80 + "\n", "-" * 80 + "\n"
     with open(OUT, "w") as f:
-        f.write("Programs in this image contain parts of the projects below, each under its own\nlicence. image/notices.py made this list from the programs for x86_64.\n"
+        f.write("Programs in this image contain parts of the projects below, each under its own\nlicence. image/notices.py made this list from the programs for x86_64 and\narm64.\n"
                 "GitHub's runner is not in the published image, so its parts are not in this list.\n\n")
         for name in VERSIONS:
             f.write(f"{name}={v[name]}\n")
