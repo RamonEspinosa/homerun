@@ -44,7 +44,7 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 For Ubuntu or Debian. [Details](docs/guide.md#set-up)
 
 ```sh
-curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
+curl -fsSL https://homerunci.netlify.app/install.sh | sh
 ```
 
 It installs `homerun` and offers to set it up, which should end with `PASS`. To set up later, or again, open a new terminal:
