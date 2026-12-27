@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="4 2 128 108" role="img" aria-label="homerun">
-  <path fill="none" stroke="#c8321f" stroke-width="9.6" stroke-miterlimit="8" d="M14 105V50L50 14 86 50V64A8 8 0 0 0 94 72H132"/>
-  <path fill="none" stroke="#ea6a1f" stroke-width="9.6" stroke-miterlimit="8" d="M23.4 105V53.89L50 27.29 76.6 53.89V64A17.4 17.4 0 0 0 94 81.4H132"/>
-  <path fill="none" stroke="#f4a72c" stroke-width="9.6" stroke-miterlimit="8" d="M32.8 105V57.79L50 40.59 67.2 57.79V64A26.8 26.8 0 0 0 94 90.8H132"/>
-  <path fill="none" stroke="#2a8c82" stroke-width="9.6" stroke-miterlimit="8" d="M42.2 105V61.68L50 53.88 57.8 61.68V64A36.2 36.2 0 0 0 94 100.2H132"/>
+  <path fill="none" stroke="#17663f" stroke-width="9.6" stroke-miterlimit="8" d="M14 105V50L50 14 86 50V64A8 8 0 0 0 94 72H132"/>
+  <path fill="none" stroke="#2f8c5c" stroke-width="9.6" stroke-miterlimit="8" d="M23.4 105V53.89L50 27.29 76.6 53.89V64A17.4 17.4 0 0 0 94 81.4H132"/>
+  <path fill="none" stroke="#55b083" stroke-width="9.6" stroke-miterlimit="8" d="M32.8 105V57.79L50 40.59 67.2 57.79V64A26.8 26.8 0 0 0 94 90.8H132"/>
+  <path fill="none" stroke="#7fd0a3" stroke-width="9.6" stroke-miterlimit="8" d="M42.2 105V61.68L50 53.88 57.8 61.68V64A36.2 36.2 0 0 0 94 100.2H132"/>
 </svg>
