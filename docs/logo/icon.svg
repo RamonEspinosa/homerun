@@ -1,5 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 4 84 84">
-  <style>.house { fill: #17663f; stroke: #17663f } @media (prefers-color-scheme: dark) { .house { fill: #7fd0a3; stroke: #7fd0a3 } }</style>
-  <mask id="m"><path fill="#fff" d="M0 0h96v96H0z"/><path d="M40 46v26l21-13z" stroke="#000" stroke-width="5" stroke-linejoin="round"/></mask>
-  <path class="house" mask="url(#m)" stroke-width="8" stroke-linejoin="round" d="M48 10.5 84 46.5V82.5H12V46.5z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
+  <style>
+    .field { stroke: #1d1f1e } .base { fill: #1d1f1e } .home { fill: #17663f }
+    @media (prefers-color-scheme: dark) { .field { stroke: #e8eae7 } .base { fill: #e8eae7 } .home { fill: #7fd0a3 } }
+  </style>
+  <path class="field" fill="none" stroke-width="10" d="M27 59 16 46 48 14 80 46 69 59"/>
+  <path class="base" d="M48 0 62 14 48 28 34 14zM82 32 96 46 82 60 68 46zM14 32 28 46 14 60 0 46z"/>
+  <path class="home" d="M48 42 73 67V96H23V67z"/>
 </svg>
