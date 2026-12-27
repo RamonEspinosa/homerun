@@ -1,3 +1,5 @@
+<img src="docs/logo/logo.svg" alt="" height="110">
+
 # homerun
 
 `homerun` turns your Linux machine into a runner for the GitHub Actions jobs of your repos.
