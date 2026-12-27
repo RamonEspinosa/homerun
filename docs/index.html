@@ -8,24 +8,22 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'">
 <link rel="icon" type="image/svg+xml" href="logo/icon.svg">
 <style>
-  :root { color-scheme: light dark; --bg: #f3f7fa; --fg: #14263b; --soft: #4d6176; --line: #cbd8e3; --link: #1f55a8; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #0f1a27; --fg: #e6eff7; --soft: #9db1c4; --line: #2a3d52; --link: #6cc6dc; } }
+  :root { color-scheme: light dark; --bg: #fbfbf9; --fg: #1d1f1e; --soft: #5c625f; --line: #d8dbd7; --code: #f0f1ed; --accent: #17663f; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151716; --fg: #e8eae7; --soft: #a0a7a3; --line: #363b38; --code: #1f2321; --accent: #7fd0a3; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, sans-serif; }
-  main { max-width: 46rem; margin: 0 auto; padding: clamp(1.5rem, 6vh, 4rem) 1.25rem 3rem; }
-  .logo { display: block; height: 6.5rem; margin-left: -.3rem; }
-  h1 { margin: 1.75rem 0 0; font-size: clamp(2.75rem, 9vw, 4rem); font-weight: 800; line-height: 1; letter-spacing: -.035em; }
-  h1 + p { margin: .75rem 0 2.5rem; font-size: 1.25rem; line-height: 1.45; text-wrap: balance; }
-  h2 { margin: 2.25rem 0 .5rem; font-size: 1.125rem; font-weight: 700; }
+  main { max-width: 46rem; margin: 0 auto; padding: clamp(2rem, 9vh, 6rem) 1.25rem 3rem; }
+  .logo { display: block; height: 6rem; margin: 0 0 1.25rem -.25rem; }
+  h1 { margin: 0; font: 700 2.25rem/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  h1 + p { margin: .75rem 0 2.5rem; font-size: 1.25rem; }
+  h2 { margin: 2rem 0 .5rem; font-size: 1.0625rem; }
   p { margin: .5rem 0; }
   .soft { color: var(--soft); font-size: .9375rem; }
-  .cmd { display: flex; align-items: stretch; background: #14263b; color: #f3f7fa; }
-  @media (prefers-color-scheme: dark) { .cmd { background: #0008; } }
-  pre { flex: 1; min-width: 0; margin: 0; padding: 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
-  button { flex: none; min-width: 5.5rem; padding: 0 1rem; border: 0; background: #f2b84b; color: #14263b; font: inherit; font-size: .9375rem; font-weight: 600; cursor: pointer; }
-  button:hover { filter: brightness(1.1); }
-  a { color: var(--link); }
-  :focus-visible { outline: 3px solid var(--link); outline-offset: 3px; }
+  .cmd { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: var(--code); }
+  pre { flex: 1; min-width: 0; margin: 0; padding: .875rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  button { flex: none; padding: 0 1rem; border: 0; border-left: 1px solid var(--line); background: none; color: var(--accent); font: inherit; font-size: .9375rem; cursor: pointer; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); }
 </style>
 </head>
