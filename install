@@ -4,8 +4,8 @@
 #
 #   ./install [--source]    --source changes nothing any more
 #
-# It never downloads a published program: a shell script cannot check a signature
-# and the age of a list on every system. `<name> update` does.
+# It never downloads a published program. docs/install.sh does that, for Linux, and
+# `<name> update`.
 #
 # <NAME>_BIN_DIR sets the folder (default ~/.local/bin). MISE_INSTALL_PATH says
 # where mise is, or goes if it is missing (default ~/.local/bin/mise).
@@ -165,9 +165,9 @@ if [ "$(uname -s)" = Linux ]; then
     if [ -f "$m" ]; then image="A VM image is here already, in $(dirname "$m")"; fi
   done
   if [ -z "$image" ]; then
-    printf '\nThis machine has to build its VM image, once. That is step 3 of "Quick start" in README.md. After that, run:\n\n  %s setup\n' "$run"
+    printf '\nThis machine has to build its VM image, once. See "Build the VM image" in docs/guide.md. After that, run:\n\n  %s setup\n' "$run"
     exit 0
   fi
-  printf '\n%s, so skip step 3 of "Quick start" in README.md.\n' "$image"
+  printf '\n%s, so you need not build one.\n' "$image"
 fi
 printf '\nNow run:\n\n  %s setup\n' "$run"

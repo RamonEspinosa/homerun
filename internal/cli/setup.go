@@ -405,9 +405,9 @@ func (u *ui) installImage(p config.Paths, from string) (ok bool, err error) {
 	}
 	u.fail("VM image", `%v.
 Jobs run in virtual machines, which start from this image, so none can run yet.
-%s image/build.sh in the folder you cloned. It
+%s image/build.sh in a clone of https://github.com/%s. It
 takes up to an hour on a Raspberry Pi and needs 7 GB of free disk. Then run `+"`%s setup`"+` again.
-If you have a built image elsewhere, name its folder: `+"`%s setup --image FOLDER`", err, fix, app.Name, app.Name)
+If you have a built image elsewhere, name its folder: `+"`%s setup --image FOLDER`", err, fix, app.Project(), app.Name, app.Name)
 	return false, nil
 }
 

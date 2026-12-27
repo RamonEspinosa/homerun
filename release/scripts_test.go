@@ -488,7 +488,7 @@ func TestPublishRefusesUnreviewedCode(t *testing.T) {
 	}
 }
 
-// No published program is taken by a script, which cannot check its signature.
+// No published program is taken by ./install; docs/install.sh is for that.
 func TestInstallAlwaysBuilds(t *testing.T) {
 	r := clone(t)
 	asked := filepath.Join(r.home, "asked")
@@ -548,8 +548,8 @@ func TestInstallNamesTheProgramsVersion(t *testing.T) {
 // kind of machine, and fails otherwise.
 func TestInstallNamesTheNextStep(t *testing.T) {
 	r := clone(t)
-	const skip = `so skip step 3 of "Quick start"`
-	const first, last = `has to build its VM image, once. That is step 3 of "Quick start" in README.md`, "Now run:"
+	const skip = `so you need not build one`
+	const first, last = `has to build its VM image, once. See "Build the VM image" in docs/guide.md`, "Now run:"
 	on := func(machine string, download bool) {
 		t.Helper()
 		r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo "+machine+" ;; *) echo Linux ;; esac\n", 0o755)

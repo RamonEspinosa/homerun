@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>homerun: GitHub Actions on your own machine</title>
+<meta name="description" content="Run the GitHub Actions jobs of your private repos on your own Linux machine, each in a fresh VM.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: light dark; --bg: #fbfbf9; --fg: #1d1f1e; --soft: #5c625f; --line: #d8dbd7; --code: #f0f1ed; --accent: #17663f; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #151716; --fg: #e8eae7; --soft: #a0a7a3; --line: #363b38; --code: #1f2321; --accent: #7fd0a3; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, sans-serif; }
+  main { max-width: 46rem; margin: 0 auto; padding: clamp(2rem, 9vh, 6rem) 1.25rem 3rem; }
+  h1 { margin: 0; font: 700 2.25rem/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  h1 + p { margin: .75rem 0 2.5rem; font-size: 1.25rem; }
+  h2 { margin: 2rem 0 .5rem; font-size: 1.0625rem; }
+  p { margin: .5rem 0; }
+  .soft { color: var(--soft); font-size: .9375rem; }
+  .cmd { display: flex; align-items: stretch; border: 1px solid var(--line); border-radius: 6px; background: var(--code); }
+  pre { flex: 1; min-width: 0; margin: 0; padding: .875rem 1rem; white-space: pre-wrap; overflow-wrap: anywhere; font: .875rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  button { flex: none; padding: 0 1rem; border: 0; border-left: 1px solid var(--line); background: none; color: var(--accent); font: inherit; font-size: .9375rem; cursor: pointer; }
+  a { color: var(--accent); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  footer { margin-top: 3rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<main>
+  <h1>homerun</h1>
+  <p>Run the GitHub Actions jobs of your private repos on your own Linux machine, each in a fresh VM.</p>
+
+  <h2>1. Install</h2>
+  <div class="cmd"><pre id="install">curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh</pre><button type="button" data-copy="install" hidden>Copy</button></div>
+  <p class="soft">Needs no sudo. It installs only what the maintainer has signed. <a href="install.sh">Read the script</a> first if you like.</p>
+
+  <h2>2. Set up</h2>
+  <div class="cmd"><pre id="setup">~/.local/bin/homerun setup</pre><button type="button" data-copy="setup" hidden>Copy</button></div>
+  <p class="soft">It asks for a GitHub token and your repos, then tests everything in a VM. It should end with PASS.</p>
+
+  <h2>You need</h2>
+  <p>A 64-bit Linux machine (Intel, AMD or ARM) with virtualization, such as a PC or a Raspberry Pi with Ubuntu or Debian.</p>
+  <p>homerun is new, and not security reviewed. Use it only for private repos whose writers you trust.</p>
+
+  <footer class="soft"><a href="https://github.com/RamonEspinosa/homerun#readme">What it does</a> · <a href="https://github.com/RamonEspinosa/homerun/blob/main/docs/guide.md">Guide</a> · <a href="https://github.com/RamonEspinosa/homerun">Source</a></footer>
+</main>
+<script>
+  if (navigator.clipboard) for (const b of document.querySelectorAll("button")) {
+    b.hidden = false;
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(document.getElementById(b.dataset.copy).textContent); b.textContent = "Copied"; }
+      catch { b.textContent = "Failed"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 2000);
+    });
+  }
+</script>
+</body>
+</html>

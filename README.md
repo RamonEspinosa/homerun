@@ -38,33 +38,19 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 
 For Ubuntu or Debian. [Details](docs/guide.md#set-up)
 
-1. Install tools:
+1. Install. It needs no `sudo`, and says so if a program is missing:
 
    ```sh
-   sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
+   curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
    ```
 
-2. Install `homerun`:
-
-   ```sh
-   cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun && ./install
-   ```
-
-3. **Only if `./install` told you to:** build the VM image, up to an hour. Otherwise, go to step 4.
-
-   ```sh
-   sudo usermod -aG kvm "$USER" && sudo reboot
-   ```
-
-   ```sh
-   cd ~/homerun && image/build.sh && image/test/run.sh
-   ```
-
-4. Set up. It should end with `PASS`:
+2. Set up. It should end with `PASS`:
 
    ```sh
    ~/.local/bin/homerun setup
    ```
+
+You can also [build it from source](docs/guide.md#build-it-from-source).
 
 ## Use it
 
@@ -81,7 +67,7 @@ Android, Windows, deploying at home: [what works and what doesn't](docs/guide.md
 ## Safety
 
 - Jobs are kept from your files and home network, with [known gaps](docs/network-block.md#what-it-does-not-prevent). A serious bug in Linux or Firecracker could let one out.
-- On Ubuntu, building the image yourself needs [a `sysctl` line](docs/guide.md#set-up). It turns off an Ubuntu protection against kernel attacks until a restart.
+- On Ubuntu, building the image yourself needs [a `sysctl` line](docs/guide.md#build-the-vm-image). It turns off an Ubuntu protection against kernel attacks until a restart.
 - `homerun` installs its own signed updates. Trust its maintainer, or [turn them off](docs/guide.md#updates).
 
 ## State

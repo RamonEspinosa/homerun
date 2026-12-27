@@ -50,7 +50,9 @@ The machine's own credential also downloads updates. **From a public repo it nee
 - **If your updates come from a private copy of this repo,** the credential needs `Contents: read` and must include that copy. A token's permissions apply to every repo in it, so it then also gets `Administration: write` on the copy. To avoid that, store a second token with only `Contents: read`: `homerun login --updates`.
 - **Without access**, jobs run as before, and `status` says that no updates arrive. `homerun update --source` gets a newer version.
 
-`./install` needs none: it always builds the program from the source in the folder, for which it gets Go by itself. It does not download a published one, because a shell script cannot check the signature, number and age of a list on every system.
+`./install` needs none: it always builds the program from the source in the folder, for which it gets Go by itself. The [script for the quick start](install.sh) needs none either. It takes only the published program, and checks the signature with `ssh-keygen`, the age of the list and the SHA-256. It cannot know the number of a list that this machine saw before, so it leaves an installed program alone; `homerun update` checks that, too.
+
+That script is served by GitHub Pages from `docs/` on the default branch, so a push there changes it at once. It carries the line of `internal/release/signers.txt`; a test fails if they differ.
 
 A program built from changed or unpublished source is never replaced automatically.
 

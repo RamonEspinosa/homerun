@@ -144,6 +144,8 @@ Every step can be repeated, and none writes over a spare that is on the stick al
 
    You see exactly one new line, with a `+`, that starts with `homerun-release`. Anything else: stop.
 
+   Then open `docs/install.sh` and put the same line into `signers=`, on a line of its own before the closing `'`.
+
 5. Send it to GitHub.
 
    ```sh
@@ -326,9 +328,9 @@ If you do not want that risk, or have no Go there, build it on a third computer,
    cat ~/homerun-spare/signer-line.txt     # only with a spare
    ```
 
-   Open `internal/release/signers.txt` in an editor. Below the lines with `#`, leave exactly these: two with a spare, one without. So the lost one is gone, in case somebody finds it. Then look at the change with `git diff`.
+   Open `internal/release/signers.txt` in an editor. Below the lines with `#`, leave exactly these: two with a spare, one without. So the lost one is gone, in case somebody finds it. Put the same lines into `signers=` in `docs/install.sh`. Then look at the change with `git diff`.
 
-   You see one line with `-`, the lost one, and one with `+`, the new one. Anything else: stop.
+   You see in both files the lost one with a `-` and the new one with a `+`. Anything else: stop.
 
 3. Send it to GitHub.
 
@@ -394,5 +396,7 @@ If a machine installed something that you did not sign off, updates cannot repai
 | A version older than the installed one | By date of the commit and of the image |
 
 A machine that no longer trusts the last signer counts from 0 again. So keep your numbers below 1000, which is enough for 80 years of monthly lists. If you had to go higher, `firstNumber` says from where a machine without a list counts.
+
+`docs/install.sh`, the script of the quick start, has a copy of the lines in `signers.txt`; `go test ./release` fails if they differ.
 
 Without a line in `signers.txt`, or with a damaged one, nothing is ever taken, whatever `Open` says.
