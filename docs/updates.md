@@ -52,7 +52,7 @@ The machine's own credential also downloads updates. **From a public repo it nee
 
 `./install` needs none: it always builds the program from the source in the folder, for which it gets Go by itself. The [script for the quick start](install.sh) needs none either. It takes only the published program, and checks the signature with `ssh-keygen`, the age of the list and the SHA-256. It cannot know the number of a list that this machine saw before, so it leaves an installed program alone; `homerun update` checks that, too.
 
-That script is served by GitHub Pages from `docs/` on the default branch, so a push there changes it at once. It carries the line of `internal/release/signers.txt`; a test fails if they differ.
+That script is served by Netlify from `docs/` on the default branch, so a push there changes it at once. Whoever controls the Netlify account can change it, too. GitHub Pages serves the same folder at the address of before. It carries the line of `internal/release/signers.txt`; a test fails if they differ.
 
 A program built from changed or unpublished source is never replaced automatically.
 
