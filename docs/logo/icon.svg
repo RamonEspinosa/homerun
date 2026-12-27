@@ -1,9 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96">
-  <style>
-    .field { stroke: #1d1f1e } .base { fill: #1d1f1e } .home { fill: #17663f }
-    @media (prefers-color-scheme: dark) { .field { stroke: #e8eae7 } .base { fill: #e8eae7 } .home { fill: #7fd0a3 } }
-  </style>
-  <path class="field" fill="none" stroke-width="10" d="M27 59 16 46 48 14 80 46 69 59"/>
-  <path class="base" d="M48 0 62 14 48 28 34 14zM82 32 96 46 82 60 68 46zM14 32 28 46 14 60 0 46z"/>
-  <path class="home" d="M48 42 73 67V96H23V67z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="7 2 108 108" role="img" aria-label="homerun">
+  <path fill="none" stroke="#c8321f" stroke-width="9.6" stroke-miterlimit="8" d="M14 105V50L50 14 86 50V64A8 8 0 0 0 94 72H132"/>
+  <path fill="none" stroke="#ea6a1f" stroke-width="9.6" stroke-miterlimit="8" d="M23.4 105V53.89L50 27.29 76.6 53.89V64A17.4 17.4 0 0 0 94 81.4H132"/>
+  <path fill="none" stroke="#f4a72c" stroke-width="9.6" stroke-miterlimit="8" d="M32.8 105V57.79L50 40.59 67.2 57.79V64A26.8 26.8 0 0 0 94 90.8H132"/>
+  <path fill="none" stroke="#2a8c82" stroke-width="9.6" stroke-miterlimit="8" d="M42.2 105V61.68L50 53.88 57.8 61.68V64A36.2 36.2 0 0 0 94 100.2H132"/>
 </svg>
