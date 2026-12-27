@@ -2,6 +2,8 @@
 
 <h1 align="center">homerun</h1>
 
+<p align="center"><a href="https://homerunci.netlify.app">homerunci.netlify.app</a></p>
+
 `homerun` turns your Linux machine into a runner for the GitHub Actions jobs of your repos.
 
 > **New, and not security reviewed.** Use it only for private repos whose writers you trust. [What is safe, and what is not](#safety).
