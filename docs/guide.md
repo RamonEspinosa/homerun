@@ -74,7 +74,7 @@ The build of the VM image takes up to an hour on a Raspberry Pi. You need none i
 
 ## Set up
 
-The commands are in the [quick start](../README.md#quick-start), with the same numbers.
+The command is in the [quick start](../README.md#quick-start). It does both steps below.
 
 **You need** a 64-bit Linux machine with systemd and hardware virtualization, and a user with `sudo`.
 
@@ -86,21 +86,46 @@ The commands are in the [quick start](../README.md#quick-start), with the same n
 
 A rented machine, other systems and worries about SSH: [install.md](install.md). Jobs write a lot, so on a Raspberry Pi think about [a USB drive](other-drive.md).
 
-**1. Prepare the machine.** `ls /dev/kvm` must show a file. If not, turn on virtualization in the BIOS (VT-x or SVM). Docker need not be installed: each VM has its own.
+**Before you start,** `ls /dev/kvm` must show a file. If not, turn on virtualization in the BIOS (VT-x or SVM). Docker need not be installed: each VM has its own.
 
-**2. Get the program.** `./install` downloads what it needs and builds the source. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
+**1. Install.** The [script](install.sh) downloads the published program, about 23 MB, into `~/.local/bin`. It takes only what is on the list that the maintainer has [signed](signing.md), and the program [updates itself](#updates) later. Nothing checks the script itself: like a clone, it is as safe as this repo and GitHub. To read it first, download it without `| sh`.
 
-**3. The VM image**, from which every job starts. If the maintainer has published one for your kind of machine, the next step downloads it, about 500 MB, and checks it against a [signed](signing.md) list. The [list](../release/index.json) names the kinds under `manifests`: `x86_64` is Intel and AMD, `arm64` is ARM. `./install` looks there and says whether you have to build one, once. You can always build your own, and setup takes that unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts only after a new login. That is why step 3 restarts the machine; `id -nG` then shows `kvm`. Running jobs does not need the group. Over SSH, build inside `tmux`, so that a lost connection does not stop it. You should see `THE IMAGE PASSED` at the end.
+**2. Set up.** The script asks if it should go on with this. If not, run `homerun setup` in a new terminal; the one that you installed from may not find `homerun` yet. Setup asks for a GitHub token, with a link that creates the right one: pick only the repos that this machine should serve. Then it asks for the repos to serve and once for your `sudo` password. After `FAIL`, the reason is above it, and a first setup has taken its system changes back. Fix it and run `homerun setup` again; your answers are saved. `homerun setup --dry-run` shows every system change without making any. It also downloads the VM image, from which every job starts: about 500 MB, checked against the same list. The [list](../release/index.json) names the kinds of machines under `manifests`: `x86_64` is Intel and AMD, `arm64` is ARM. If yours is missing there, the script says so: [build the image](#build-the-vm-image) before this step.
 
-**On Ubuntu, the build also needs this**, before it starts:
+### Build it from source
+
+This builds what is in the folder, also your own changes. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
 
 ```sh
-sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+sudo apt update && sudo apt install -y git curl tar nftables iproute2 e2fsprogs python3 ca-certificates
+cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun && ./install
 ```
 
-It switches off a protection: normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
+Then set up as above. `./install` says if you have to build the VM image first.
 
-**4. Set up.** In a new terminal, `homerun` works without the folder in front. Setup asks for a GitHub token, with a link that creates the right one: pick only the repos that this machine should serve. Then it asks for the repos to serve and once for your `sudo` password. After `FAIL`, the reason is above it, and a first setup has taken its system changes back. Fix it and run `homerun setup` again; your answers are saved. `homerun setup --dry-run` shows every system change without making any.
+### Build the VM image
+
+Only if none is published for your kind of machine, or if you want your own: setup takes that unless a newer one is installed. You need the clone from [the step before](#build-it-from-source), up to an hour, and 7 GB of free disk.
+
+1. Your user must be in the group `kvm`, which counts only after a new login. `id -nG` then shows `kvm`. Running jobs does not need the group.
+
+   ```sh
+   sudo usermod -aG kvm "$USER" && sudo reboot
+   ```
+
+2. On Ubuntu only:
+
+   ```sh
+   sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+   ```
+
+   It switches off a protection: normal programs may then make "user namespaces", which sandboxes use, but also attacks on the kernel. Only the build and its test need that, not the jobs. To switch the protection on again at once, and not only at the next restart, run the same line with `=1`.
+
+3. Build and test. Over SSH, do it inside `tmux`, so that a lost connection does not stop it. You should see `THE IMAGE PASSED` at the end.
+
+   ```sh
+   cd ~/homerun && image/build.sh && image/test/run.sh
+   ```
 
 ## Move a project
 
@@ -310,15 +335,15 @@ Two sizes were tried with 92 real jobs of one repo on the x86 laptop, and all pa
 
 ### The VM image
 
-**You get it once:** `homerun setup` downloads it if one is [published for your kind of machine](#set-up), and otherwise you build it. The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
+**You get it once:** `homerun setup` downloads it if one is [published for your kind of machine](#set-up), and otherwise [you build it](#build-the-vm-image). The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
 
-**A new image about once a year is a good idea,** though jobs run without it. The other tools in it stay as old as the build: Ubuntu's packages, Docker, Node, `git`. Known holes in them stay open while jobs run. If a newer image is published, a machine takes it by itself, like a new version of the program; nobody promises when there is one. To build one yourself, in the folder you cloned:
+**A new image about once a year is a good idea,** though jobs run without it. The other tools in it stay as old as the build: Ubuntu's packages, Docker, Node, `git`. Known holes in them stay open while jobs run. If a newer image is published, a machine takes it by itself, like a new version of the program; nobody promises when there is one. To build one yourself, in [a clone](#build-it-from-source):
 
 ```sh
 git pull --ff-only && image/build.sh && image/test/run.sh && homerun setup
 ```
 
-On Ubuntu, [the `sysctl` line](#set-up) comes first. No signature protects what `git pull` brings, so look at the latest commits before that. It helps only if the maintainer has raised the versions in `image/versions.env`; you can change them there yourself.
+On Ubuntu, [the `sysctl` line](#build-the-vm-image) comes first. No signature protects what `git pull` brings, so look at the latest commits before that. It helps only if the maintainer has raised the versions in `image/versions.env`; you can change them there yourself.
 
 **An image up to version 2026.12.24.1** cannot take another runner. If `homerun status` says that the image is over 45 days old, build one more.
 
@@ -328,8 +353,9 @@ First delete `CI_RUNNER` in every repo, or their jobs wait for a machine that is
 
 - `~/.cache/homerun-build`.
 - The token on GitHub, under **Settings > Developer settings > Personal access tokens**. It works until you do; the uninstall ends with a link.
-- The folder you cloned. **Look first:** it may hold work of your own.
-- What `./install` may have added: `mise` in `~/.local/bin`, the Go that it downloaded, a `PATH` line in your shell's profile, and the folders `~/go`, `~/.cache/go-build`, `~/.cache/mise`, `~/.local/share/mise` and `~/.local/state/mise`. If you use Go or mise for anything else, keep them.
+- The folder you cloned, if you did. **Look first:** it may hold work of your own.
+- The `PATH` line "Added by homerun" in your shell's profile.
+- What `./install` may have added if you built from source: `mise` in `~/.local/bin`, the Go that it downloaded, and the folders `~/go`, `~/.cache/go-build`, `~/.cache/mise`, `~/.local/share/mise` and `~/.local/state/mise`. If you use Go or mise for anything else, keep them.
 
 ## If something is wrong
 

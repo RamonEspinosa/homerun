@@ -20,20 +20,20 @@ No firewall rule of ours survives a restart by itself.
 
 ## 1. Set up
 
-First do steps 1 to 3 of the [quick start](../README.md#quick-start). Step 3, the VM image, is only for you if step 2 said so. Then paste this into a terminal on the Pi, in the folder you cloned:
+Follow the [quick start](../README.md#quick-start), in a terminal on the Pi:
 
 ```sh
-./install && ~/.local/bin/homerun setup
+curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
 ```
 
-It asks for a GitHub token (it shows a link that creates the right one), for the repos to serve, and once for your sudo password. Everything else runs by itself: Firecracker, the network block, a test in a VM, and the boot service.
+Press Enter when it offers to set up. It asks for a GitHub token (it shows a link that creates the right one), for the repos to serve, and once for your sudo password. Everything else runs by itself: Firecracker, the network block, a test in a VM, and the boot service.
 
 The last lines say one of two things:
 
 - **`PASS`**: jobs cannot reach this Pi, the home network or Tailscale, and a small job of our own worked in a VM. It did not come from GitHub, so the first real job is still a test.
 - **`FAIL`**: the reason is above it, marked ✗. Setup has taken its changes to the system back, unless it says otherwise. Copy the output.
 
-To see every change first, without making any: `~/.local/bin/homerun setup --dry-run | less`, after `./install`.
+To see every change first, without making any: `~/.local/bin/homerun setup --dry-run | less`, after the installation.
 
 ## 2. Look at the home
 

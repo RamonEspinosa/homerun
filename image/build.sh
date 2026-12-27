@@ -44,7 +44,7 @@ for t in curl unshare nft ip mke2fs debugfs python3 sha256sum; do
     sha256sum) package=coreutils ;;
     *) package=$t ;;
   esac
-  die "$t is missing. On Debian and Ubuntu: sudo apt install $package. Step 1 of \"Quick start\" in README.md has all packages"
+  die "$t is missing. On Debian and Ubuntu: sudo apt install $package. \"Build it from source\" in docs/guide.md has all packages"
 done
 [ -e /dev/kvm ] || die "this machine has no /dev/kvm: turn on virtualization in its BIOS or, for a rented machine, nested virtualization"
 [ -r /dev/kvm ] && [ -w /dev/kvm ] || die "you may not use /dev/kvm. Run: sudo usermod -aG kvm $(id -un), then log in again"

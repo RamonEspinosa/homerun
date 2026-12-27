@@ -63,7 +63,7 @@ No firewall rule of `homerun` survives a restart by itself.
 
 ## Build the image faster
 
-You need no build if `./install` says that setup downloads the image. The build of [step 3](../README.md#quick-start) uses 3 CPUs and 2.5 GB of memory. With more, it is faster:
+You need no build if an image is published for your kind of machine. [The build](guide.md#build-the-vm-image) uses 3 CPUs and 2.5 GB of memory. With more, it is faster:
 
 ```sh
 BUILD_CPUS=$(nproc) BUILD_MEMORY=4096 image/build.sh && image/test/run.sh
