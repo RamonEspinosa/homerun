@@ -2,7 +2,7 @@
 # Installs homerun, as published and signed, for one user, then offers to run its setup.
 # Installing needs no sudo, no source and no Go:
 #
-#   curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
+#   curl -fsSL https://homerunci.netlify.app/install.sh | sh
 #
 # It downloads the list of releases and its signature, checks that the owner has signed
 # the list and that it has not expired, then takes the program that the list names, if

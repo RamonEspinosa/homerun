@@ -23,7 +23,7 @@ No firewall rule of ours survives a restart by itself.
 Follow the [quick start](../README.md#quick-start), in a terminal on the Pi:
 
 ```sh
-curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
+curl -fsSL https://homerunci.netlify.app/install.sh | sh
 ```
 
 Press Enter when it offers to set up. It asks for a GitHub token (it shows a link that creates the right one), for the repos to serve, and once for your sudo password. Everything else runs by itself: Firecracker, the network block, a test in a VM, and the boot service.
