@@ -350,6 +350,79 @@ func TestNothingForThisMachineIsNotUpToDate(t *testing.T) {
 	}
 }
 
+// A list has one version of the image, for the kinds of machines that it names. A machine
+// takes the one of its own kind, and keeps its image, such as one that was built on it,
+// as long as there is none.
+func TestAListForSeveralKindsOfMachines(t *testing.T) {
+	r := machine(t)
+	both := []string{fake.Other(), image.Arch()}
+	other := both[:1]
+	list := func(arches []string, version string) release.Index {
+		return release.Index{Program: r.program("v1", 1000), Image: r.srv.ImageFor(arches, version, image.OldestContract, []byte("disk "+version))}
+	}
+	installed := func(version string) {
+		t.Helper()
+		if have, err := image.Open(image.Dir(r.Paths)); err != nil || have.ImageVersion != version || have.Arch != image.Arch() {
+			t.Errorf("%s for %s, not %s: %v", have.ImageVersion, have.Arch, version, err)
+		}
+	}
+	nothing := func(why string) {
+		t.Helper()
+		if s, err := r.Look(ctx, true); err != nil || s.Image != nil || s.Problem != "" {
+			t.Errorf("%s: %v %+v", why, err, s)
+		}
+		r.do(why, r.GetImage(ctx, nil))
+	}
+
+	own := t.TempDir() // as image/build.sh leaves it
+	built := fake.New(t).Image("2027.01.01", image.OldestContract, []byte("own disk"))
+	for name, raw := range map[string][]byte{"manifest.json": built.Manifests[image.Arch()], "vmlinux": []byte("kernel 2027.01.01"), "rootfs.img": []byte("own disk")} {
+		r.do(name, os.WriteFile(filepath.Join(own, name), raw, 0o600))
+	}
+	_, _, err := image.Install(own, image.Dir(r.Paths))
+	r.do("own build", err)
+
+	r.srv.Publish(list(other, "2027.02.01"))
+	nothing("a newer one for other machines")
+	r.srv.Publish(list(both, "2027.01.01"))
+	nothing("the version that was built here")
+	installed("2027.01.01")
+
+	r.srv.Publish(list(both, "2027.03.01"))
+	if s, err := r.Look(ctx, false); err != nil || s.Image == nil || len(s.Image.Manifests) != 1 {
+		t.Fatalf("%v %+v", err, s)
+	}
+	r.do("image", r.GetImage(ctx, nil))
+	_, err = r.TakeImage()
+	r.do("install", err)
+	installed("2027.03.01")
+	if raw, _ := os.ReadFile(filepath.Join(image.Dir(r.Paths), "rootfs.img")); string(raw) != "disk 2027.03.01" {
+		t.Errorf("installed: %q", raw)
+	}
+	for _, asked := range r.srv.Requests {
+		if strings.Contains(asked, fake.Other()) {
+			t.Errorf("it downloaded %s", asked)
+		}
+	}
+
+	// One that is downloaded is not installed once the list has none for this machine.
+	r.srv.Publish(list(both, "2027.04.01"))
+	_, err = r.Look(ctx, false)
+	r.do("look", err)
+	r.do("image", r.GetImage(ctx, nil))
+	r.srv.Publish(list(other, "2027.05.01"))
+	nothing("its kind left out")
+	r.do("tidy", r.Tidy())
+	if _, img := r.Ready(r.state(), true); img {
+		t.Error("it would install one that is not on the list any more")
+	}
+	installed("2027.03.01")
+	r.srv.Publish(list(both, "2027.06.01"))
+	if s, err := r.Look(ctx, false); err != nil || s.Image == nil || s.Image.Version != "2027.06.01" {
+		t.Errorf("back on the list: %v %+v", err, s)
+	}
+}
+
 // An image for a later contract waits for the program that understands it.
 func TestImageAndProgramMustFit(t *testing.T) {
 	r := machine(t)

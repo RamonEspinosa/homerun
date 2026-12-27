@@ -117,13 +117,38 @@ func (s *Server) Replace(index, signature []byte) {
 	s.Set(func(s *Server) { s.index, s.sig = index, signature })
 }
 
+// Other is the kind of machine that this one is not.
+func Other() string {
+	if image.Arch() == "arm64" {
+		return "x86_64"
+	}
+	return "arm64"
+}
+
 // Image makes a small image for this machine and puts it on the server.
 func (s *Server) Image(version string, contract int, rootfs []byte) *release.Image {
-	tag := "image-" + version
-	m := map[string]any{"contract": contract, "arch": image.Arch(), "image_version": version, "boot_args": "quiet",
+	return s.ImageFor([]string{image.Arch()}, version, contract, rootfs)
+}
+
+// ImageFor makes one for some kinds of machines. The disk for another one than this has
+// the name of its kind behind the content.
+func (s *Server) ImageFor(arches []string, version string, contract int, rootfs []byte) *release.Image {
+	i := &release.Image{Version: version, Tag: "image-" + version, Manifests: map[string]json.RawMessage{}}
+	for _, arch := range arches {
+		disk := rootfs
+		if arch != image.Arch() {
+			disk = append(bytes.Clone(rootfs), arch...)
+		}
+		i.Manifests[arch] = s.manifest(i.Tag, arch, version, contract, disk)
+	}
+	return i
+}
+
+func (s *Server) manifest(tag, arch, version string, contract int, rootfs []byte) json.RawMessage {
+	m := map[string]any{"contract": contract, "arch": arch, "image_version": version, "boot_args": "quiet",
 		"kernel_version": "6", "files": map[string]image.File{
-			"vmlinux":    s.Put(tag, "vmlinux-"+image.Arch(), []byte("kernel "+version)).File,
-			"rootfs.img": s.Put(tag, "rootfs-"+image.Arch()+".img", rootfs).File,
+			"vmlinux":    s.Put(tag, "vmlinux-"+arch, []byte("kernel "+version)).File,
+			"rootfs.img": s.Put(tag, "rootfs-"+arch+".img", rootfs).File,
 		}}
 	if contract == image.OldestContract {
 		m["runner_version"] = "2.1"
@@ -131,7 +156,7 @@ func (s *Server) Image(version string, contract int, rootfs []byte) *release.Ima
 		m["runner"] = image.Runner{Version: "2.300.0", File: image.File{Size: 7, SHA256: strings.Repeat("0", 64)}}
 	}
 	raw, _ := json.Marshal(m)
-	return &release.Image{Version: version, Tag: tag, Manifests: map[string]json.RawMessage{image.Arch(): raw}}
+	return raw
 }
 
 // Program puts a version of the program on the server.

@@ -14,7 +14,7 @@ A machine takes a program or a VM image only if you signed the list that names i
 - **A signing computer**, on which no jobs and no agents run, with git, python3 and ssh-keygen (on a Mac: `xcode-select --install`) and [Go](https://go.dev/dl). For Windows, see [below](#on-windows). The commands expect a clone of this repo in `~/homerun`.
 - **A passphrase** of several words. Write it on paper, away from that computer. Nobody can recover it.
 - **A place for a spare signer**, with a passphrase of its own: a USB stick, or another computer without jobs and agents. You can start without and [add it later](#add-a-spare). Do that before other people use `homerun`: if your only signer is lost, somebody has to go to every machine.
-- **The computer that builds the image:** an Intel or AMD machine, called *the builder* here. It also uploads the release.
+- **The computer that builds the image:** an Intel or AMD machine, called *the builder* here. It also uploads the release. For an ARM image, also an ARM machine, such as a Raspberry Pi.
 
 A *signer* is a folder with a private part, locked by a passphrase, and a public line. **Never put that folder on the Raspberry Pi**, on any computer that runs jobs or agents, on GitHub or in a synced folder. Let no agent run on the signing computer while you sign.
 
@@ -171,14 +171,14 @@ Do this when there is something new, above all a fix for a security hole. Nothin
    ```
 
    - The program needs a version that was never used, such as `v0.1.0`.
-   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh --without-runner && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. `publish.sh` refuses an image with [GitHub's runner](runner-updates.md#the-first-runner) in it. Then `python3 -I image/sources.py collect` gets the source that must go with it. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
-   - **A list has one image version, for the kinds of machines that it names.** For now that is `x86_64` alone, because the licences and sources are collected for that one, and `publish.sh` refuses others.
+   - A new image needs a new `IMAGE_VERSION` in `image/versions.env`, committed and pushed. Then run `image/build.sh --without-runner && image/test/run.sh`, and wait for `THE IMAGE PASSED` at the very end. The ARM image is [built and tested on an ARM machine and copied to the builder](../image/README.md#an-image-for-both-kinds-of-machines). `publish.sh` refuses an image with [GitHub's runner](runner-updates.md#the-first-runner) in it. Then `python3 -I image/sources.py collect` gets the source that must go with it; do it for `arm64`, too. The [checklist](../image/README.md#checklist-for-a-new-image) has every step.
+   - **A list has one image version, for the kinds of machines that it names.** So publish both together. `publish.sh` refuses a list that loses a kind, unless you add `--only`. Then `sign` shows that image with a `-` before each line.
    - Leave out `--program` or `--image` below if that part has nothing new. If neither has, use `--renew` in place of both.
 
-2. **On the builder**, look at what would be released, here for Intel and AMD machines. The program is always built for both kinds.
+2. **On the builder**, look at what would be released, here for both kinds of machines. The program is always built for both kinds.
 
    ```sh
-   mise exec -- release/publish.sh --image x86_64 --program v0.1.0
+   mise exec -- release/publish.sh --image arm64,x86_64 --program v0.1.0
    ```
 
    You see the files with their checksums, and `DRY RUN`. If a line starts with `WOULD STOP`, solve that first.
@@ -186,7 +186,7 @@ Do this when there is something new, above all a fix for a security hole. Nothin
 3. **On the builder**, upload it. No machine takes it yet.
 
    ```sh
-   mise exec -- release/publish.sh --image x86_64 --program v0.1.0 --publish
+   mise exec -- release/publish.sh --image arm64,x86_64 --program v0.1.0 --publish
    ```
 
    You see `Published`, and two commands. Run the first one, which starts with `git switch -c list-`. Its number is the one you need next.

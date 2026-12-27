@@ -6,7 +6,7 @@ For the homerun job image 2026.12.27.1. It is built from Ubuntu packages and fro
 
 ## Where the source is
 
-**Each release of the image has the complete source of its GPL and LGPL parts**, as `sources-x86_64.tar.01` and so on: one archive, cut into pieces that GitHub takes. To unpack it, download all pieces into one folder:
+**Each release of the image has the complete source of its GPL and LGPL parts**, as `sources-ARCH.tar.01` and so on: one archive for each kind of machine, cut into pieces that GitHub takes. `ARCH` is `x86_64` for Intel and AMD, and `arm64` for ARM. To unpack one, here for Intel and AMD, download all its pieces into one folder:
 
 ```sh
 cat sources-x86_64.tar.* | tar -x
@@ -41,7 +41,7 @@ Their licences ask for the licence text and notices, not for source. The texts a
 | `gh` 2.108.0 | MIT | https://github.com/cli/cli |
 | `yq` 4.55.1 | MIT | https://github.com/mikefarah/yq |
 
-**What is compiled into these programs** has licences of its own. They are in `/usr/share/doc/ci-runners/THIRD-PARTY.txt` in the image, and as `THIRD-PARTY.txt` beside it. `image/notices.py` makes that list from the programs themselves:
+**What is compiled into these programs** has licences of its own. They are in `/usr/share/doc/ci-runners/THIRD-PARTY.txt` in the image, and as `THIRD-PARTY.txt` beside it. `image/notices.py` makes that list from the programs themselves, one list for both kinds of machines:
 
 - Go programs name the modules they were made of. Go gets those and checks them against its public list of checksums. Docker's command line names none, so for that one it is everything that its source asks for.
 
@@ -60,4 +60,3 @@ An image that you build for yourself with `image/build.sh` does contain the runn
 Known, and left as it is:
 
 - `/etc/os-release` in the image names Ubuntu, because the tools of many jobs read it to choose their downloads. Canonical has [rules](https://ubuntu.com/legal/intellectual-property-policy) for its name. The image's own name does not use it.
-- The licences and sources are collected for x86_64. No image for ARM is published.

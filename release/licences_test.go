@@ -83,7 +83,7 @@ func TestNoticesAreForTheVersionsOfTheImage(t *testing.T) {
 			t.Errorf("run: mise exec -- python3 -I image/notices.py, because of %s", line)
 		}
 	}
-	for _, part := range []string{"moby/moby", "opencontainers/runc", "Go, https://go.dev"} {
+	for _, part := range []string{"moby/moby", "opencontainers/runc", "Go, https://go.dev", "from the programs for x86_64 and\narm64."} {
 		if !strings.Contains(string(notices), part) {
 			t.Errorf("THIRD-PARTY.txt lacks %s", part)
 		}
@@ -95,6 +95,15 @@ func TestNoticesAreForTheVersionsOfTheImage(t *testing.T) {
 	docs, _ := os.ReadFile("../image/rootfs/usr/share/doc/ci-runners/copyright")
 	if !strings.Contains(string(docs), "homerun job image") || !strings.Contains(strings.Join(strings.Fields(string(docs)), " "), "not made or endorsed by Canonical or Docker") {
 		t.Error("the image does not say whose it is")
+	}
+}
+
+func TestScriptForTheNotices(t *testing.T) {
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("no python3")
+	}
+	if out, err := exec.Command("python3", "-I", "../image/test/notices_test.py").CombinedOutput(); err != nil {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
 

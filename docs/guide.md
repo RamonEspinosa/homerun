@@ -6,7 +6,7 @@ The [README](../README.md) says what `homerun` is for and has the commands of th
 
 ## What it costs
 
-The program is free. You need a machine, and some time once: on ARM, most of it is the build of the [VM image](#the-vm-image). After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
+The program is free. You need a machine, and some time once: if there is no ready [VM image](#the-vm-image) for its kind, most of it is the build of that. After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
 
 ## What is protected, and what is not
 
@@ -52,7 +52,7 @@ Caches make later runs faster. How your machine compares with GitHub's depends o
 | Docker job on a Raspberry Pi with a USB drive; 222 s at GitHub | 471 s | 388 to 430 s |
 | The same job on the Pi's SD card | 874 to 1032 s | 586 and 626 s |
 
-The build of the VM image takes up to an hour on a Raspberry Pi. On Intel and AMD you need none; there it took 25 minutes on the laptop.
+The build of the VM image takes up to an hour on a Raspberry Pi. You need none if a ready one is published for your kind of machine. On the laptop it took 25 minutes.
 
 ## homerun or Fireactions
 
@@ -66,7 +66,7 @@ The build of the VM image takes up to an hour on a Raspberry Pi. On Intel and AM
 | Storage | Normal disk space | [A dedicated block device](https://fireactions.io/latest/user-guide/installation/#prerequisites), which setup wipes |
 | Home network | Blocked, and checked before taking jobs, with [known gaps](network-block.md#what-it-does-not-prevent) | No block in [the documented setup](https://fireactions.io/latest/user-guide/installation/#configure-cni-network) |
 | Cache between jobs | Built in | [Not built in](https://fireactions.io/latest/); a [Docker registry mirror](https://fireactions.io/latest/tutorials/docker-registry-mirror/) can be added |
-| VM image | [Ready to download](#the-vm-image) for Intel and AMD, or your own; on ARM, built on your machine | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
+| VM image | [Ready to download](#the-vm-image) if the signed list has one for your kind of machine, or your own | [Ready to download](https://fireactions.io/latest/user-guide/images/), or your own |
 | Monitoring | `homerun status` and `homerun jobs` | [Prometheus metrics](https://fireactions.io/latest/user-guide/metrics/), and [commands](https://fireactions.io/latest/reference/cli/) such as `fireactions ps` |
 | Track record | New and early; no use reported beyond its maintainer | [Since 2023](https://github.com/hostinger/fireactions/commit/b9960186c7eb695fbb0a8c59f8194d8604e72ee4), [used in production](https://fireactions.io/latest/user-guide/overview/#is-it-ready-for-production) at Hostinger; its docs still call it early |
 
@@ -90,7 +90,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 **2. Get the program.** `./install` downloads what it needs and builds the source. On the laptop it took 90 seconds, 175 MB of downloads and 820 MB of disk.
 
-**3. The VM image**, from which every job starts. For Intel and AMD, the next step downloads the maintainer's build, about 500 MB, and checks it against a [signed](signing.md) list. There is none for ARM: build it, once. You can do that on Intel and AMD, too, and setup takes your own build unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts only after a new login. That is why step 3 restarts the machine; `id -nG` then shows `kvm`. Running jobs does not need the group. Over SSH, build inside `tmux`, so that a lost connection does not stop it. You should see `THE IMAGE PASSED` at the end.
+**3. The VM image**, from which every job starts. If the maintainer has published one for your kind of machine, the next step downloads it, about 500 MB, and checks it against a [signed](signing.md) list. The [list](../release/index.json) names the kinds under `manifests`: `x86_64` is Intel and AMD, `arm64` is ARM. `./install` looks there and says whether you have to build one, once. You can always build your own, and setup takes that unless a newer image is installed. The build needs 7 GB of free disk, and your user in the group `kvm`, which counts only after a new login. That is why step 3 restarts the machine; `id -nG` then shows `kvm`. Running jobs does not need the group. Over SSH, build inside `tmux`, so that a lost connection does not stop it. You should see `THE IMAGE PASSED` at the end.
 
 **On Ubuntu, the build also needs this**, before it starts:
 
@@ -310,7 +310,7 @@ Two sizes were tried with 92 real jobs of one repo on the x86 laptop, and all pa
 
 ### The VM image
 
-**You get it once:** on Intel and AMD, `homerun setup` downloads it, and on ARM you build it. The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
+**You get it once:** `homerun setup` downloads it if one is [published for your kind of machine](#set-up), and otherwise you build it. The only part that goes bad is GitHub's runner: GitHub gives no jobs to one 63 days after a newer one came out, or sooner after a critical security update. `homerun` gets the newer one from GitHub by itself, tries it in a VM and then with one job at a time, and keeps the one before until a job has passed. If 3 in a row bring nothing, the one before takes over again. That needs internet, some free disk and memory, and now and then a moment without jobs. **If it does not work out for two weeks, `homerun status` says why; then there are some weeks left to act.** It also shows the version in use. [How that works, and what you trust](runner-updates.md).
 
 **A new image about once a year is a good idea,** though jobs run without it. The other tools in it stay as old as the build: Ubuntu's packages, Docker, Node, `git`. Known holes in them stay open while jobs run. If a newer image is published, a machine takes it by itself, like a new version of the program; nobody promises when there is one. To build one yourself, in the folder you cloned:
 

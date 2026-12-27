@@ -153,10 +153,12 @@ case ":$PATH:" in
 esac
 [ -z "${INSTALL_QUIET:-}" ] || exit 0
 if [ "$(uname -s)" = Linux ]; then
-  # Setup downloads the image for x86_64. Others are built here first: this is where
+  # Setup downloads the image if the signed list has one for this kind of machine, and
+  # checks the signature itself. Otherwise it is built here first: below is where
   # image/build.sh leaves one, and where setup puts it.
   image=
-  if [ "$(uname -m)" = x86_64 ]; then image="Setup downloads the VM image"; fi
+  case $(uname -m) in aarch64|arm64) arch=arm64 ;; *) arch=x86_64 ;; esac
+  if [ -f release/index.json.sig ] && grep -qs "^      \"$arch\": {\$" release/index.json; then image="Setup downloads the VM image"; fi
   prefix=$(printf %s "$name" | tr '[:lower:]' '[:upper:]')
   eval "state=\${${prefix}_STATE_DIR:-\${XDG_STATE_HOME:-\$HOME/.local/state}/$name}"
   for m in "${HOMERUN_BUILD_DIR:-$HOME/.cache/homerun-build}"/out/*/manifest.json "$state/image/manifest.json"; do

@@ -82,7 +82,7 @@ func clone(t *testing.T) *repo {
 		}
 		switch f { // the sources of a small image, see source
 		case "image/versions.env":
-			raw = regexp.MustCompile(`(?m)^(KERNEL_SHA256|KERNEL_CONFIG_SHA256_x86_64|KERNEL_CONFIG_LICENSE_SHA256|KERNEL_CONFIG_NOTICE_SHA256)=.*$`).
+			raw = regexp.MustCompile(`(?m)^(KERNEL_SHA256|KERNEL_CONFIG_SHA256_x86_64|KERNEL_CONFIG_SHA256_aarch64|KERNEL_CONFIG_LICENSE_SHA256|KERNEL_CONFIG_NOTICE_SHA256)=.*$`).
 				ReplaceAll(raw, []byte("$1="+sum("from the kernel")))
 		case "image/go-sources.txt":
 			raw = []byte("example.org/part v1.0.0 " + sum("a part") + "\n")
@@ -133,7 +133,7 @@ func (r *repo) build(arch string) {
 	pin := func(name string) string {
 		return string(regexp.MustCompile(`(?m)^` + name + `=(.*)$`).FindSubmatch(raw)[1])
 	}
-	m.Runner = &image.Runner{Version: pin("RUNNER_VERSION"), File: image.File{Size: 7, SHA256: pin("RUNNER_SHA256_amd64")}}
+	m.Runner = &image.Runner{Version: pin("RUNNER_VERSION"), File: image.File{Size: 7, SHA256: pin("RUNNER_SHA256_" + map[string]string{"arm64": "arm64", "x86_64": "amd64"}[arch])}}
 	r.write(filepath.Join(dir, "files.txt"), "etc/hostname\nusr/lib/ci-runners/agent\n", 0o644)
 	for _, f := range []string{"vmlinux", "rootfs.img", "kernel.config", "packages.txt"} {
 		r.write(filepath.Join(dir, f), f+arch, 0o644)
@@ -163,6 +163,20 @@ func (r *repo) build(arch string) {
 	}
 	r.together(dir)
 	r.source(dir, "")
+}
+
+// lists puts a signed list of an image for these kinds of machines into the repo.
+func (r *repo) lists(version string, arches ...string) {
+	r.Helper()
+	x := release.Index{Format: 1, Number: 1, Expires: time.Now().Add(time.Hour).Unix(),
+		Image: &release.Image{Version: version, Tag: "image-" + version, Manifests: map[string]json.RawMessage{}}}
+	for _, arch := range arches {
+		x.Image.Manifests[arch] = json.RawMessage(`{"arch":"` + arch + `"}`)
+	}
+	raw, _ := json.MarshalIndent(x, "", "  ")
+	r.write(filepath.Join(r.dir, release.IndexPath), string(raw)+"\n", 0o644)
+	r.write(filepath.Join(r.dir, release.SignaturePath), "by the owner", 0o644)
+	r.commit()
 }
 
 // together says that the files of a build belong together.
@@ -219,8 +233,8 @@ func (r *repo) source(dir, without string) {
 	}
 	_ = w.Close()
 	half := made.Len() / 2
-	r.write(filepath.Join(dir, "sources/sources-x86_64.tar.01"), made.String()[:half], 0o644)
-	r.write(filepath.Join(dir, "sources/sources-x86_64.tar.02"), made.String()[half:], 0o644)
+	r.write(filepath.Join(dir, "sources/sources-"+filepath.Base(dir)+".tar.01"), made.String()[:half], 0o644)
+	r.write(filepath.Join(dir, "sources/sources-"+filepath.Base(dir)+".tar.02"), made.String()[half:], 0o644)
 }
 
 func (r *repo) built() string { return filepath.Join(r.home, ".cache/homerun-build/out/x86_64") }
@@ -279,8 +293,83 @@ func TestImageNeedsItsSourcesAndNotices(t *testing.T) {
 		r.together(r.built())
 		refused("does not name GitHub's runner")
 	}
-	if out, err := r.run("release/publish.sh", "--image", "arm64"); err == nil || !strings.Contains(out, "only an image for x86_64") {
-		t.Errorf("%v\n%s", err, out)
+}
+
+// The image of one kind of machine is refused as strictly as that of the other.
+func TestEachImageNeedsItsOwnSources(t *testing.T) {
+	r := clone(t)
+	r.build("x86_64")
+	refused := func(want string) {
+		t.Helper()
+		out, err := r.run("release/publish.sh", "--image", "arm64,x86_64")
+		if err == nil || !strings.Contains(out, want) || strings.Contains(out, "DRY RUN") {
+			t.Errorf("no %q in %v:\n%s", want, err, out)
+		}
+	}
+	refused("run image/build.sh --without-runner arm64")
+	r.build("arm64")
+	arm := filepath.Join(filepath.Dir(r.built()), "arm64")
+	out := r.must("release/publish.sh", "--image", "arm64,x86_64")
+	r.want(out, "other parts, for arm64", "other parts, for x86_64", "rootfs-arm64.img", "rootfs-x86_64.img", "packages-arm64.txt", "kernel-arm64.config",
+		"sources-arm64.tar.02", "sources-x86_64.tar.02", `+      "arm64": {`, `+      "x86_64": {`, "DRY RUN")
+
+	r.source(arm, "ubuntu/glibc_2-1/glibc.tar.xz")
+	refused("the image for arm64 is not published")
+	r.source(arm, "")
+	r.write(filepath.Join(arm, "files.txt"), "usr/lib/ci-runners/agent\nopt/actions-runner/run.sh\n", 0o644)
+	r.together(arm)
+	refused("the image contains GitHub's runner")
+	r.build("arm64")
+	if err := errors.Join(os.RemoveAll(r.built()), os.CopyFS(r.built(), os.DirFS(arm))); err != nil {
+		t.Fatal(err)
+	}
+	refused("has an image for arm64, not x86_64")
+	_ = os.RemoveAll(r.built())
+	r.build("x86_64")
+	version := regexp.MustCompile(`(?m)^IMAGE_VERSION=.*$`)
+	raw, _ := os.ReadFile(filepath.Join(arm, "manifest.json"))
+	older := regexp.MustCompile(`"image_version":"[^"]*"`).ReplaceAll(raw, []byte(`"image_version":"2026.01.01"`))
+	r.write(filepath.Join(arm, "manifest.json"), string(older), 0o644)
+	r.together(arm)
+	refused("the image built for arm64 is version 2026.01.01")
+	raw, _ = os.ReadFile(filepath.Join(r.dir, "image/versions.env"))
+	r.write(filepath.Join(r.dir, "image/versions.env"), string(version.ReplaceAll(raw, []byte("IMAGE_VERSION=2099.01.01"))), 0o644)
+	refused("was built with another versions.env")
+}
+
+// A list has one version of the image. Leaving out a kind of machine takes its image
+// away from new machines, so it must be a choice.
+func TestNoMachineLosesItsImageByMistake(t *testing.T) {
+	r := clone(t)
+	r.build("x86_64")
+	r.build("arm64")
+	refused := func(want string, args ...string) {
+		t.Helper()
+		out, err := r.run("release/publish.sh", args...)
+		if err == nil || !strings.Contains(out, want) || strings.Contains(out, "DRY RUN") {
+			t.Errorf("%v: no %q in %v:\n%s", args, want, err, out)
+		}
+	}
+	const only = "leave out --only"
+	refused(only, "--image", "arm64", "--only") // there is no list
+	r.lists("2026.01.01", "x86_64")
+	refused("the list has an image for x86_64, too", "--image", "arm64")
+	r.want(r.must("release/publish.sh", "--image", "x86_64"), "DRY RUN")
+	refused(only, "--image", "x86_64", "--only")
+	refused(only, "--image", "x86_64,arm64", "--only")
+	r.lists("2026.01.01", "arm64", "x86_64")
+	refused("the list has an image for arm64, too", "--image", "x86_64")
+	refused("the list has an image for x86_64, too", "--image", "arm64")
+	out := r.must("release/publish.sh", "--image", "x86_64", "--only")
+	r.want(out, "THE LIST LOSES ITS VM IMAGE FOR arm64", `-      "arm64": {`, "DRY RUN")
+	if strings.Contains(out, "rootfs-arm64.img") {
+		t.Error(out)
+	}
+	r.want(r.must("release/publish.sh", "--image", "x86_64,arm64"), "DRY RUN")
+
+	refused("--only goes with --image", "--program", "v1.0.0", "--only")
+	for _, bad := range []string{"", "arm", "amd64", "arm64,arm64", "arm64,", "arm64 x86_64", "arm64,x86_64,arm64"} {
+		refused("name the kinds of machines", "--image", bad)
 	}
 }
 
@@ -304,6 +393,7 @@ func TestDryRunChangesNothing(t *testing.T) {
 func TestPublish(t *testing.T) {
 	r := clone(t)
 	r.build("x86_64")
+	r.build("arm64")
 	shelf := filepath.Join(r.home, "shelf")
 	// A GitHub that takes what it gets.
 	r.write(filepath.Join(r.bin, "gh"), `#!/bin/bash
@@ -314,7 +404,7 @@ case $2 in
   create) mkdir -p `+shelf+`/$3; for f; do case $f in /*) cp "$f" `+shelf+`/$3/ ;; esac; done ;;
 esac
 `, 0o755)
-	out := r.must("release/publish.sh", "--program", "v1.2.3", "--image", "x86_64", "--publish")
+	out := r.must("release/publish.sh", "--program", "v1.2.3", "--image", "arm64,x86_64", "--publish")
 	r.want(out, "Published", "not signed yet", "sign REPO list-1")
 	log, _ := os.ReadFile(r.log)
 	r.want(string(log), "release create v1.2.3 -R o/project --draft --target "+strings.TrimSpace(r.must("git", "rev-parse", "HEAD")),
@@ -333,7 +423,7 @@ esac
 		t.Errorf("%+v", x.Program)
 	}
 	m, disks, ok := x.Image.Mine()
-	if ok != (image.Arch() == "x86_64") || ok && (m.Runner == nil || m.RunnerVersion != "") {
+	if !ok || len(x.Image.Manifests) != 2 || (m.Runner == nil || m.RunnerVersion != "") {
 		t.Errorf("%+v", x.Image)
 	}
 	for tag, all := range map[string]map[string]release.File{x.Program.Tag: files, x.Image.Tag: disks} {
@@ -345,7 +435,7 @@ esac
 	}
 	// Licences and sources come along, though no machine takes them.
 	for _, f := range []string{"v1.2.3/LICENSE", "v1.2.3/THIRD-PARTY.txt", x.Image.Tag + "/LICENSE", x.Image.Tag + "/SOURCES.md", x.Image.Tag + "/GPL-2.0.txt",
-		x.Image.Tag + "/THIRD-PARTY.txt", x.Image.Tag + "/sources-x86_64.tar.02"} {
+		x.Image.Tag + "/THIRD-PARTY.txt", x.Image.Tag + "/sources-x86_64.tar.02", x.Image.Tag + "/sources-arm64.tar.02"} {
 		if i, err := os.Stat(filepath.Join(shelf, f)); err != nil || i.Size() == 0 {
 			t.Errorf("%s: %v", f, err)
 		}
@@ -454,26 +544,39 @@ func TestInstallNamesTheProgramsVersion(t *testing.T) {
 	}
 }
 
-// A newcomer has no VM image yet. Setup downloads the one for x86_64, and fails without
-// one on other machines.
+// A newcomer has no VM image yet. Setup downloads it if the signed list has one for this
+// kind of machine, and fails otherwise.
 func TestInstallNamesTheNextStep(t *testing.T) {
 	r := clone(t)
-	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo x86_64 ;; *) echo Linux ;; esac\n", 0o755)
 	const skip = `so skip step 3 of "Quick start"`
-	out := r.must("./install")
-	r.want(out, "Now run:")
-	r.want(out, "Setup downloads the VM image, "+skip)
-	r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo aarch64 ;; *) echo Linux ;; esac\n", 0o755)
 	const first, last = `has to build its VM image, once. That is step 3 of "Quick start" in README.md`, "Now run:"
-	if out := r.must("./install"); !strings.Contains(out, first) || strings.Contains(out, last) || strings.Contains(out, skip) {
-		t.Error(out)
+	on := func(machine string, download bool) {
+		t.Helper()
+		r.write(filepath.Join(r.bin, "uname"), "#!/bin/sh\ncase $1 in -m) echo "+machine+" ;; *) echo Linux ;; esac\n", 0o755)
+		out := r.must("./install")
+		if strings.Contains(out, "Setup downloads the VM image, "+skip) != download || strings.Contains(out, last) != download || strings.Contains(out, first) == download {
+			t.Errorf("%s, download %v:\n%s", machine, download, out)
+		}
 	}
+	on("x86_64", false) // no list
+	r.lists("2026.01.01", "x86_64")
+	on("x86_64", true)
+	on("aarch64", false)
+	r.lists("2026.01.02", "arm64", "x86_64")
+	on("x86_64", true)
+	on("aarch64", true)
+	r.lists("2026.01.03", "arm64")
+	on("x86_64", false)
+	if err := os.Remove(filepath.Join(r.dir, release.SignaturePath)); err != nil { // as release/publish.sh leaves it
+		t.Fatal(err)
+	}
+	on("aarch64", false)
 	if arch := runtime.GOARCH; arch == "amd64" {
 		r.build("x86_64")
 	} else {
 		r.build(arch)
 	}
-	out = r.must("./install")
+	out := r.must("./install")
 	r.want(out, "A VM image is here already, in ")
 	r.want(out, skip)
 	if !strings.Contains(out, last) || strings.Contains(out, first) || strings.Contains(out, "version is unknown") {

@@ -1,4 +1,4 @@
-//go:build linux && amd64
+//go:build linux
 
 package release_test
 
@@ -22,7 +22,8 @@ import (
 func TestAPublishedImageCanBeInstalled(t *testing.T) {
 	r, folder := signing(t)
 	r.build("x86_64")
-	r.list("image", "--program", "v1.0.1", "--image", "x86_64")
+	r.build("arm64")
+	r.list("image", "--program", "v1.0.1", "--image", "arm64,x86_64")
 	out, err := r.sign(folder, "1", "image", "--no-rebuild")
 	if err != nil {
 		t.Fatal(out)
@@ -65,12 +66,12 @@ func TestAPublishedImageCanBeInstalled(t *testing.T) {
 	if err != nil || img.ImageVersion != version {
 		t.Fatalf("%+v %v", img, err)
 	}
-	if raw, _ := os.ReadFile(img.RootFS); string(raw) != "rootfs.imgx86_64" {
+	if raw, _ := os.ReadFile(img.RootFS); string(raw) != "rootfs.img"+image.Arch() {
 		t.Errorf("installed: %q", raw)
 	}
-	// Machines take the image alone. The sources are for people.
+	// Machines take the image of their kind alone. The sources are for people.
 	for _, asked := range srv.Requests {
-		if strings.Contains(asked, "sources") {
+		if strings.Contains(asked, "sources") || strings.Contains(asked, fake.Other()) {
 			t.Errorf("a machine downloaded %s", asked)
 		}
 	}
