@@ -1,6 +1,6 @@
 # Licences and sources of the VM image
 
-For the homerun job image 2026.12.26.2. It is built from Ubuntu packages and from others, and is not made or endorsed by Canonical or Docker. The versions are those of [versions.env](versions.env); a test compares the two. The exact version of every package is in `packages-ARCH.txt`, beside the image.
+For the homerun job image 2026.12.27.1. It is built from Ubuntu packages and from others, and is not made or endorsed by Canonical or Docker. The versions are those of [versions.env](versions.env); a test compares the two. The exact version of every package is in `packages-ARCH.txt`, beside the image.
 
 **This page is not legal advice, and nobody with that training has read it.** It says what is known; [what is left as it is](#open) is at the end.
 
