@@ -298,7 +298,7 @@ Two sizes were tried with 92 real jobs of one repo on the x86 laptop, and all pa
 
 ## The token
 
-**It has to be renewed each year, or no more jobs arrive.** This is the one thing that a machine cannot do for itself. The link in `setup` asks for a year, the longest that a token with an end can last there. `homerun status` warns two weeks before the end, and GitHub sends an email. Then make a new one and run `homerun login`. It needs `Administration: read and write` and `Actions: read`, for the repos that you serve. Updates [need nothing more](updates.md#the-credential).
+**It has to be renewed each year, or no more jobs arrive.** This is the one thing that a machine cannot do for itself. The link in `setup` asks for a year, the longest that a token with an end can last there. `homerun status` warns two weeks before the end, and GitHub sends an email. If GitHub stops accepting the token, such as after you deleted it, `homerun status` says so within minutes. Then make a new one and run `homerun login`. It needs `Administration: read and write` and `Actions: read`, for the repos that you serve. Updates [need nothing more](updates.md#the-credential).
 
 ## Disk space
 

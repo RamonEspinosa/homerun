@@ -40,7 +40,7 @@ func (s Status) CanTakeJobs() bool {
 			return false
 		}
 	}
-	return s.JobsOff == "" && s.Problem == ""
+	return s.JobsOff == "" && s.Problem == "" && !s.TokenRefused
 }
 
 // HoldsPings reports that no ping may be sent now. It is stricter than CanTakeJobs: a
