@@ -1,4 +1,9 @@
-# homerun
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/dark.svg">
+    <img src="docs/logo/light.svg" alt="homerun" height="64">
+  </picture>
+</h1>
 
 `homerun` turns your Linux machine into a runner for the GitHub Actions jobs of your repos.
 

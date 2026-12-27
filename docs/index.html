@@ -5,15 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>homerun: GitHub Actions on your own machine</title>
 <meta name="description" content="Run the GitHub Actions jobs of your private repos on your own Linux machine, each in a fresh VM.">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
-<link rel="icon" href="data:,">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src 'self'">
+<link rel="icon" type="image/svg+xml" href="logo/icon.svg">
 <style>
   :root { color-scheme: light dark; --bg: #fbfbf9; --fg: #1d1f1e; --soft: #5c625f; --line: #d8dbd7; --code: #f0f1ed; --accent: #17663f; }
   @media (prefers-color-scheme: dark) { :root { --bg: #151716; --fg: #e8eae7; --soft: #a0a7a3; --line: #363b38; --code: #1f2321; --accent: #7fd0a3; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 1.0625rem/1.55 system-ui, sans-serif; }
   main { max-width: 46rem; margin: 0 auto; padding: clamp(2rem, 9vh, 6rem) 1.25rem 3rem; }
-  h1 { margin: 0; font: 700 2.25rem/1.2 ui-monospace, "SF Mono", Menlo, Consolas, monospace; }
+  h1 { margin: 0; line-height: 1; }
+  h1 img { display: block; max-width: 100%; }
   h1 + p { margin: .75rem 0 2.5rem; font-size: 1.25rem; }
   h2 { margin: 2rem 0 .5rem; font-size: 1.0625rem; }
   p { margin: .5rem 0; }
@@ -28,7 +29,7 @@
 </head>
 <body>
 <main>
-  <h1>homerun</h1>
+  <h1><picture><source media="(prefers-color-scheme: dark)" srcset="logo/dark.svg"><img src="logo/light.svg" alt="homerun" height="72"></picture></h1>
   <p>Run the GitHub Actions jobs of your private repos on your own Linux machine, each in a fresh VM.</p>
 
   <h2>Install</h2>

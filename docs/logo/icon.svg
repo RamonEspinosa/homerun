@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="6 4 84 84">
+  <style>.house { fill: #17663f; stroke: #17663f } @media (prefers-color-scheme: dark) { .house { fill: #7fd0a3; stroke: #7fd0a3 } }</style>
+  <mask id="m"><path fill="#fff" d="M0 0h96v96H0z"/><path d="M40 46v26l21-13z" stroke="#000" stroke-width="5" stroke-linejoin="round"/></mask>
+  <path class="house" mask="url(#m)" stroke-width="8" stroke-linejoin="round" d="M48 10.5 84 46.5V82.5H12V46.5z"/>
+</svg>
