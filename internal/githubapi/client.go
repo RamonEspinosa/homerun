@@ -452,6 +452,12 @@ func explain(t config.Target, err error) error {
 	return err
 }
 
+// CheckCredential asks only whether GitHub accepts the credential. The question does
+// not count towards the rate limit.
+func (c *Client) CheckCredential(ctx context.Context) error {
+	return c.do(ctx, http.MethodGet, "/rate_limit", nil, nil)
+}
+
 // ListRepos returns the private repos the credential could serve.
 func (c *Client) ListRepos(ctx context.Context) ([]string, error) {
 	var names []string

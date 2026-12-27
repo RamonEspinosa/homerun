@@ -412,7 +412,9 @@ func printStatus(u *ui, set config.Settings, st service.Status, running bool) {
 	for _, text := range st.Refused {
 		u.warn("Cache", "%s", text)
 	}
-	if note := expiryNote(st.TokenExpires); note != "" {
+	if st.TokenRefused {
+		u.fail("Token", "GitHub no longer accepts it, probably because it has expired or was deleted.\n    No new jobs come until you make a new one: run `%s login`", app.Name)
+	} else if note := expiryNote(st.TokenExpires); note != "" {
 		u.warn("Token", "%s", note)
 	}
 	printPing(u, st)
@@ -420,6 +422,10 @@ func printStatus(u *ui, set config.Settings, st service.Status, running bool) {
 		u.say("")
 	}
 	for _, t := range st.Targets {
+		if st.TokenRefused { // said once, above; without a token, nothing else about it is sure
+			u.warn("Repo", "%s: waits for the new token", t.Name)
+			continue
+		}
 		if t.Problem != "" {
 			u.fail("Repo", "%s\n%s", t.Name, indent(t.Problem))
 			continue

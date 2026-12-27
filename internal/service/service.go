@@ -42,8 +42,9 @@ type Status struct {
 	Targets      []dispatch.TargetStatus `json:"targets"`
 	Runners      []dispatch.RunnerStatus `json:"runners"`
 	TokenExpires time.Time               `json:"token_expires,omitzero"`
-	Endings      []dispatch.Ending       `json:"endings,omitempty"` // of jobs, by this machine
-	Ping         *Ping                   `json:"ping,omitempty"`    // nil if pings are off
+	TokenRefused bool                    `json:"token_refused,omitempty"` // GitHub no longer accepts it
+	Endings      []dispatch.Ending       `json:"endings,omitempty"`       // of jobs, by this machine
+	Ping         *Ping                   `json:"ping,omitempty"`          // nil if pings are off
 }
 
 func statusFile(p config.Paths) string { return filepath.Join(p.StateDir, "status.json") }
@@ -222,10 +223,11 @@ type service struct {
 	at        time.Time
 	unwritten string // why the last status was not written
 	strays    strays
-	network   string // that the last check was for
-	recheck   bool   // the gate was open, but must be passed again
-	leftOut   string // why the plan in use lacks some kind of job
-	gate      error  // why it did not open the last time
+	token     *tokenCheck // of the credential in use, or nil
+	network   string      // that the last check was for
+	recheck   bool        // the gate was open, but must be passed again
+	leftOut   string      // why the plan in use lacks some kind of job
+	gate      error       // why it did not open the last time
 
 	set         config.Settings // as last read
 	unreachable bool            // no internet, or a wrong clock
@@ -367,6 +369,7 @@ func (s *service) step(ctx context.Context) error {
 	}
 	if s.d != nil && s.api != nil {
 		s.strays.look(ctx, s.api, s.d, s.limit)
+		s.token.look(ctx, s.api, s.log)
 	}
 	st := s.status()
 	st.Ping = s.ping.step(ctx, s.paths, st.HoldsPings())
@@ -553,7 +556,7 @@ func (s *service) reload() error {
 		s.log.Warn("some jobs will not run", "reason", leftOut)
 	}
 	s.leftOut = leftOut
-	s.strays = strays{label: set.PoolLabel}
+	s.strays, s.token = strays{label: set.PoolLabel}, newTokenCheck()
 	s.log.Info("settings applied", "repos", len(plan.Targets), "limit", s.limit)
 	return nil
 }
@@ -673,7 +676,7 @@ func (s *service) status() Status {
 	}
 	st.Endings = dispatch.RecentEndings(s.endings)
 	if s.api != nil {
-		st.TokenExpires = s.api.TokenExpires()
+		st.TokenExpires, st.TokenRefused = s.api.TokenExpires(), s.token.refused
 	}
 	return st
 }

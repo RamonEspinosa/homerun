@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/RamonEspinosa/homerun/internal/config"
+	"github.com/RamonEspinosa/homerun/internal/dispatch"
 	"github.com/RamonEspinosa/homerun/internal/service"
 )
 
@@ -66,4 +67,16 @@ func TestTooManyJobsAreMentioned(t *testing.T) {
 	out, _ := m.run(good+"\n", "setup", "--no-system", "--token-stdin", "--set", "max_jobs=40")
 	m.want(out, "30 jobs at a time")
 	m.want(out, note)
+}
+
+func TestStatusSaysOnceThatTheTokenIsRefused(t *testing.T) {
+	var out bytes.Buffer
+	st := service.Status{TokenRefused: true, TokenExpires: time.Now().Add(time.Hour),
+		Targets: []dispatch.TargetStatus{{Name: "o/a", State: "listening"}, {Name: "o/b", Problem: "GitHub answered 401"}}}
+	printStatus(&ui{out: &out}, config.Defaults(), st, true)
+	text := out.String()
+	if strings.Count(text, "homerun login") != 1 || !strings.Contains(text, "FAIL Token") || strings.Contains(text, "ok   Repo") || strings.Contains(text, "401") {
+		t.Error(text)
+	}
+	t.Log("\n" + text)
 }
