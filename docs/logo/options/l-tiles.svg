@@ -1,9 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" role="img" aria-label="homerun">
-  <path fill="#d9412b" d="M50 2V50H2z"/>
-  <path fill="#f0a32b" d="M50 2V50H98z"/>
-  <path fill="#1f7a78" d="M2 50H50V98H2z"/>
-  <path fill="#f3e6c8" d="M50 50V98H2A48 48 0 0 1 50 50z"/>
-  <path fill="#d9412b" d="M50 74V98H26A24 24 0 0 1 50 74z"/>
-  <path fill="#f3e6c8" d="M50 50H98V98H50z"/>
-  <path fill="#1f7a78" d="M50 50 98 74 50 98z"/>
-</svg>
