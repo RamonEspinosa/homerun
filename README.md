@@ -50,7 +50,7 @@ For Ubuntu or Debian. [Details](docs/guide.md#set-up)
    cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun && ./install
    ```
 
-3. **Only if step 2 told you to**, as it can on ARM, such as a Raspberry Pi: build the VM image, up to an hour. Others download it in step 4.
+3. **Only if `./install` told you to:** build the VM image, up to an hour. Otherwise, go to step 4.
 
    ```sh
    sudo usermod -aG kvm "$USER" && sudo reboot
