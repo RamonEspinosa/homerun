@@ -167,9 +167,29 @@ cp "$from" "$out" 2>/dev/null || exit 22
 				Manifests: map[string]json.RawMessage{m.image: json.RawMessage(`{"contract":2,"arch":"` + m.image + `"}`)}}
 		}))
 		out := r.must("sh", script)
-		r.want(out, "Now run:")
+		r.want(out, "To set up this machine, run:\n\n  homerun setup\n\nin a new terminal, or here:\n\n  "+bin+"/homerun setup")
 		if strings.Contains(out, "No VM image") {
 			t.Error(out)
+		}
+		_ = os.RemoveAll(bin)
+	}
+
+	// On a terminal it offers to go on with the setup. The script is not the answer.
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("no script, from util-linux")
+	}
+	for answer, starts := range map[string]bool{"": true, "y": true, "n": false} {
+		c := exec.Command("script", "-qec", "cat "+script+" | sh", "/dev/null")
+		c.Dir, c.Env, c.Stdin = r.dir, r.env, strings.NewReader(answer+"\n")
+		raw, err := c.CombinedOutput()
+		out := string(raw)
+		// The program here is a script that prints its own path.
+		if err != nil || !strings.Contains(out, "Set up this machine now? [Y/n]") ||
+			strings.Contains(out, "\n"+bin+"/homerun\r\n") != starts || strings.Contains(out, "To set up this machine, run:") == starts {
+			t.Errorf("the answer %q: %v\n%s", answer, err, out)
+		}
+		if all, _ := os.ReadDir(bin); len(all) != 2 {
+			t.Errorf("there is more than the program: %v", all)
 		}
 		_ = os.RemoveAll(bin)
 	}

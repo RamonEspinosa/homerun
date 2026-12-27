@@ -74,7 +74,7 @@ The build of the VM image takes up to an hour on a Raspberry Pi. You need none i
 
 ## Set up
 
-The commands are in the [quick start](../README.md#quick-start), with the same numbers.
+The command is in the [quick start](../README.md#quick-start). It does both steps below.
 
 **You need** a 64-bit Linux machine with systemd and hardware virtualization, and a user with `sudo`.
 
@@ -90,7 +90,7 @@ A rented machine, other systems and worries about SSH: [install.md](install.md).
 
 **1. Install.** The [script](install.sh) downloads the published program, about 23 MB, into `~/.local/bin`. It takes only what is on the list that the maintainer has [signed](signing.md), and the program [updates itself](#updates) later. Nothing checks the script itself: like a clone, it is as safe as this repo and GitHub. To read it first, download it without `| sh`.
 
-**2. Set up.** In a new terminal, `homerun` works without the folder in front. Setup asks for a GitHub token, with a link that creates the right one: pick only the repos that this machine should serve. Then it asks for the repos to serve and once for your `sudo` password. After `FAIL`, the reason is above it, and a first setup has taken its system changes back. Fix it and run `homerun setup` again; your answers are saved. `homerun setup --dry-run` shows every system change without making any. It also downloads the VM image, from which every job starts: about 500 MB, checked against the same list. The [list](../release/index.json) names the kinds of machines under `manifests`: `x86_64` is Intel and AMD, `arm64` is ARM. If yours is missing there, [build the image](#build-the-vm-image) before this step.
+**2. Set up.** The script asks if it should go on with this. If not, run `homerun setup` in a new terminal; the one that you installed from may not find `homerun` yet. Setup asks for a GitHub token, with a link that creates the right one: pick only the repos that this machine should serve. Then it asks for the repos to serve and once for your `sudo` password. After `FAIL`, the reason is above it, and a first setup has taken its system changes back. Fix it and run `homerun setup` again; your answers are saved. `homerun setup --dry-run` shows every system change without making any. It also downloads the VM image, from which every job starts: about 500 MB, checked against the same list. The [list](../release/index.json) names the kinds of machines under `manifests`: `x86_64` is Intel and AMD, `arm64` is ARM. If yours is missing there, the script says so: [build the image](#build-the-vm-image) before this step.
 
 ### Build it from source
 

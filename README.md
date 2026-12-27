@@ -38,17 +38,15 @@ If your repos are public, GitHub's standard runners are [free for you](https://d
 
 For Ubuntu or Debian. [Details](docs/guide.md#set-up)
 
-1. Install. It needs no `sudo`, and says so if a program is missing:
+```sh
+curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
+```
 
-   ```sh
-   curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
-   ```
+It installs `homerun` and offers to set it up, which should end with `PASS`. To set up later, or again, open a new terminal:
 
-2. Set up. It should end with `PASS`:
-
-   ```sh
-   ~/.local/bin/homerun setup
-   ```
+```sh
+homerun setup
+```
 
 You can also [build it from source](docs/guide.md#build-it-from-source).
 

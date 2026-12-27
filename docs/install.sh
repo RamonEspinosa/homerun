@@ -1,5 +1,6 @@
 #!/bin/sh
-# Installs homerun, as published and signed, for one user. No sudo, no source, no Go:
+# Installs homerun, as published and signed, for one user, then offers to run its setup.
+# Installing needs no sudo, no source and no Go:
 #
 #   curl -fsSL https://ramonespinosa.github.io/homerun/install.sh | sh
 #
@@ -98,7 +99,7 @@ $why"
   mv -f "$tmp/$name" "$bin_dir/$name"
   echo "Installed $bin_dir/$name"
 
-  run=$name
+  run="$name setup"
   case ":$PATH:" in
     *":$bin_dir:"*) ;;
     *)
@@ -112,18 +113,38 @@ $why"
         printf '\n# Added by %s\n%s\n' "$name" "$line" >>"$profile"
         echo "Added $bin_dir to your PATH in $profile; new terminals will find '$name'"
       fi
-      run=$bin_dir/$name
+      # This script cannot change the PATH of the terminal that it runs in.
+      run="$name setup
+
+in a new terminal, or here:
+
+  $bin_dir/$name setup"
       ;;
   esac
 
   case $list in
     *'"manifests":{'*'"arch":"'"$arch"'"'*) ;;
     *)
-      printf '\nNo VM image is published for this kind of machine, so it has to build one first:\n\n  https://github.com/%s/blob/main/docs/guide.md#build-the-vm-image\n\nThen run:\n\n  %s setup\n' "$repo" "$run"
+      printf '\nNo VM image is published for this kind of machine, so it has to build one first:\n\n  https://github.com/%s/blob/main/docs/guide.md#build-the-vm-image\n\nThen run:\n\n  %s\n' "$repo" "$run"
       return
       ;;
   esac
-  printf '\nNow run:\n\n  %s setup\n' "$run"
+
+  # The script itself may come through the standard input, so ask the terminal.
+  if [ -t 1 ] && (: </dev/tty) 2>/dev/null; then
+    printf '\nSet up this machine now? [Y/n] '
+    answer=n
+    read -r answer </dev/tty || answer=n
+    case $answer in
+      '' | [Yy]*)
+        rm -rf "$tmp"
+        echo
+        "$bin_dir/$name" setup </dev/tty
+        return
+        ;;
+    esac
+  fi
+  printf '\nTo set up this machine, run:\n\n  %s\n' "$run"
 }
 
 main "$@"
