@@ -448,6 +448,18 @@ func TestCredentialForUpdatesOnly(t *testing.T) {
 	if out, err := m.run("sample-bad", "login", "--updates", "--token-stdin"); err == nil {
 		t.Error("a bad one was saved:", out)
 	}
+	// Not even if the updates would work without it.
+	srv.Set(func(s *fake.Server) { s.Public = true })
+	srv.Publish(release.Index{})
+	if out, err := m.run("sample-bad", "login", "--updates", "--token-stdin"); err == nil {
+		t.Error("a bad one was saved for a public repo:", out)
+	}
+	if src, err := releases(m.paths); err != nil {
+		t.Error(err)
+	} else if _, err := src.Index(context.Background()); err != nil {
+		t.Error("a credential that has ended stops the updates:", err)
+	}
+	srv.Set(func(s *fake.Server) { s.Public = false })
 	if out, err := m.run(fake.Token, "login", "--updates", "--token-stdin"); err != nil {
 		t.Fatal(out)
 	}

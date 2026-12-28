@@ -37,6 +37,7 @@ type Server struct {
 	ids     []string
 	Hidden  bool // the credential does not cover the repo
 	NoFiles bool // the credential lacks "Contents: read"
+	Public  bool // the repo can be read without a credential, too
 	// Cut ends each answer after so many bytes; 0 does not.
 	Cut  int
 	Hang bool // the second server never answers
@@ -178,7 +179,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request, storage string) {
 	}
 	path, ok := strings.CutPrefix(r.URL.Path, "/repos/o/project")
 	switch {
-	case r.Header.Get("Authorization") != "Bearer "+Token:
+	case r.Header.Get("Authorization") == "" && !s.Public:
+		refuse(404, "Not Found") // as GitHub hides private repos
+	case r.Header.Get("Authorization") != "" && r.Header.Get("Authorization") != "Bearer "+Token:
 		refuse(401, "Bad credentials")
 	case !ok || s.Hidden:
 		refuse(404, "Not Found")

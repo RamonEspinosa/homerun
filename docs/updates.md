@@ -48,6 +48,7 @@ What this does not prevent: `sudo` runs a program from your own account ([networ
 The machine's own credential also downloads updates. **From a public repo it needs no permission for that:** GitHub says that every token can read all [public repos](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens). So do not add this repo to your token: with it, the token could change the repo's settings, if the repo is yours. With a GitHub App, this is not tested.
 
 - **If your updates come from a private copy of this repo,** the credential needs `Contents: read` and must include that copy. A token's permissions apply to every repo in it, so it then also gets `Administration: write` on the copy. To avoid that, store a second token with only `Contents: read`: `homerun login --updates`.
+- **If GitHub refuses the credential,** such as after its last day, updates from a public repo go on without it. No jobs come until you run `homerun login`.
 - **Without access**, jobs run as before, and `status` says that no updates arrive. `homerun update --source` gets a newer version.
 
 `./install` needs none: it always builds the program from the source in the folder, for which it gets Go by itself. The [script for the quick start](install.sh) needs none either. It takes only the published program, and checks the signature with `ssh-keygen`, the age of the list and the SHA-256. It cannot know the number of a list that this machine saw before, so it leaves an installed program alone; `homerun update` checks that, too.

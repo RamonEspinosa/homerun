@@ -10,6 +10,7 @@ import (
 
 	"github.com/RamonEspinosa/homerun/internal/app"
 	"github.com/RamonEspinosa/homerun/internal/config"
+	"github.com/RamonEspinosa/homerun/internal/secret"
 )
 
 // RepoFile reads a file from a repo's default branch.
@@ -25,7 +26,9 @@ func (c *Client) RepoFile(ctx context.Context, t config.Target, path string) ([]
 
 // CanSee reports whether the credential covers a repo at all.
 func (c *Client) CanSee(ctx context.Context, t config.Target) error {
-	return c.do(ctx, http.MethodGet, "/repos/"+t.String(), nil, nil)
+	return c.read(ctx, func(token secret.Value) error {
+		return c.send(ctx, token, http.MethodGet, "/repos/"+t.String(), nil, nil)
+	})
 }
 
 // Hidden reports whether GitHub shows a repo to nobody without a credential, as it
@@ -58,7 +61,9 @@ func (c *Client) Assets(ctx context.Context, t config.Target, tag string) ([]Ass
 	var out struct {
 		Assets []Asset `json:"assets"`
 	}
-	err := c.do(ctx, http.MethodGet, "/repos/"+t.String()+"/releases/tags/"+url.PathEscape(tag), nil, &out)
+	err := c.read(ctx, func(token secret.Value) error {
+		return c.send(ctx, token, http.MethodGet, "/repos/"+t.String()+"/releases/tags/"+url.PathEscape(tag), nil, &out)
+	})
 	return out.Assets, err
 }
 
@@ -69,11 +74,15 @@ func (c *Client) OpenAsset(ctx context.Context, t config.Target, id, from int64)
 }
 
 // open is a GET whose answer may be large, so that only ctx limits its time.
-func (c *Client) open(ctx context.Context, path, accept string, from int64) (*http.Response, error) {
-	token, err := c.bearer(ctx)
-	if err != nil {
-		return nil, err
-	}
+func (c *Client) open(ctx context.Context, path, accept string, from int64) (resp *http.Response, err error) {
+	err = c.read(ctx, func(token secret.Value) (err error) {
+		resp, err = c.openWith(ctx, token, path, accept, from)
+		return err
+	})
+	return resp, err
+}
+
+func (c *Client) openWith(ctx context.Context, token secret.Value, path, accept string, from int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path, nil)
 	if err != nil {
 		return nil, err
@@ -81,7 +90,9 @@ func (c *Client) open(ctx context.Context, path, accept string, from int64) (*ht
 	req.Header.Set("Accept", accept)
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", app.Name)
-	req.Header.Set("Authorization", "Bearer "+token.Reveal())
+	if !token.Empty() {
+		req.Header.Set("Authorization", "Bearer "+token.Reveal())
+	}
 	if from > 0 {
 		req.Header.Set("Range", fmt.Sprintf("bytes=%d-", from))
 	}

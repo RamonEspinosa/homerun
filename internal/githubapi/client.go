@@ -31,6 +31,9 @@ type Client struct {
 	Base string // no trailing slash
 	HTTP *http.Client
 	cred credential.Credential
+	// Public also reads the files and releases of a public repo without the credential,
+	// if GitHub refuses that, such as after its last day. Set it before the first use.
+	Public bool
 
 	mu      sync.Mutex
 	app     secret.Value // installation token, for a GitHub App
@@ -120,6 +123,24 @@ func (c *Client) bearer(ctx context.Context) (secret.Value, error) {
 	return c.app, nil
 }
 
+// read calls ask with the credential and then, if that is refused and Public is set, with
+// none. If that fails, too, the refusal is what a person can do something about.
+func (c *Client) read(ctx context.Context, ask func(token secret.Value) error) error {
+	token, err := c.bearer(ctx)
+	refused := StatusOf(err) != 0 // GitHub no longer knows the App or its key
+	if err == nil {
+		err = ask(token)
+		refused = StatusOf(err) == http.StatusUnauthorized
+	}
+	if !c.Public || !refused || err == nil || token.Empty() && !c.cred.IsApp() {
+		return err
+	}
+	if ask(secret.Value{}) != nil {
+		return err
+	}
+	return nil
+}
+
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	token, err := c.bearer(ctx)
 	if err != nil {
@@ -162,7 +183,9 @@ func (c *Client) roundTrip(ctx context.Context, token secret.Value, method, path
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
 	req.Header.Set("User-Agent", app.Name)
-	req.Header.Set("Authorization", "Bearer "+token.Reveal())
+	if !token.Empty() {
+		req.Header.Set("Authorization", "Bearer "+token.Reveal())
+	}
 	if etag != "" {
 		req.Header.Set("If-None-Match", etag)
 	}

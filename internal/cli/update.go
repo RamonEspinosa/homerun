@@ -41,10 +41,14 @@ func releases(p config.Paths) (release.Source, error) {
 	if errors.Is(err, credential.ErrNone) {
 		c, err = credential.Load(p)
 	}
-	if err != nil {
+	if err != nil && !errors.Is(err, credential.ErrNone) {
 		return release.Source{}, err
 	}
-	return releasesWith(githubapi.New(c))
+	// The updates of a public repo must not end with the credential, or be missing
+	// where there is none: what makes them right is the signature.
+	api := githubapi.New(c)
+	api.Public = true
+	return releasesWith(api)
 }
 
 func releasesWith(api *githubapi.Client) (release.Source, error) {

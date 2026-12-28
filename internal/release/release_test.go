@@ -10,8 +10,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/RamonEspinosa/homerun/internal/credential"
+	"github.com/RamonEspinosa/homerun/internal/githubapi"
 	"github.com/RamonEspinosa/homerun/internal/release"
 	"github.com/RamonEspinosa/homerun/internal/release/fake"
+	"github.com/RamonEspinosa/homerun/internal/secret"
 )
 
 var ctx = context.Background()
@@ -187,5 +190,39 @@ func TestErrorsDoNotShowTheDownloadLink(t *testing.T) {
 	err := src.Fetch(ctx, "v1", f, filepath.Join(t.TempDir(), "a"), nil)
 	if err == nil || strings.Contains(err.Error(), "http://") {
 		t.Error(err)
+	}
+}
+
+// The updates of a public repo go on when the machine's credential has ended, or if it
+// has none. Those of a private one cannot, and the reason is the credential.
+func TestPublicReleasesNeedNoCredential(t *testing.T) {
+	for name, c := range map[string]credential.Credential{"ended": {Token: secret.New("ended")}, "none": {}} {
+		s := fake.New(t)
+		f := s.Put("v1", "program", content(1<<20))
+		s.Publish(release.Index{})
+		src := s.Source()
+		src.API = githubapi.New(c)
+		src.API.Base = s.URL
+		to := filepath.Join(t.TempDir(), "program")
+
+		for _, public := range []bool{false, true} {
+			s.Set(func(s *fake.Server) { s.Public = public })
+			for _, allowed := range []bool{false, true} {
+				src.API.Public = allowed
+				_, err := src.Index(ctx)
+				if want := public && (allowed || c.Token.Empty()); (err == nil) != want {
+					t.Errorf("%s, public %v, allowed %v: %v", name, public, allowed, err)
+				}
+				if err != nil && !c.Token.Empty() && githubapi.StatusOf(err) != 401 {
+					t.Errorf("%s: the reason is hidden: %v", name, err)
+				}
+			}
+		}
+		if err := src.Fetch(ctx, "v1", f, to, nil); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+		if got, _ := os.ReadFile(to); !bytes.Equal(got, content(1<<20)) {
+			t.Errorf("%s: another file", name)
+		}
 	}
 }
