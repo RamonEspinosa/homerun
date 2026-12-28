@@ -49,7 +49,7 @@ jobs:
           go test -v $packages >tests.log 2>&1 || failed=1
           grep -E '^(ok|FAIL|panic)' tests.log || true
           echo; echo "Skipped here:"; grep -A1 -E '^ *--- SKIP' tests.log || echo none
-          [ -z "${failed:-}" ] || { echo; grep -B40 -E '^ *--- FAIL|^panic' tests.log; exit 1; }
+          [ -z "${failed:-}" ] || { echo; grep -B40 -E '^ *--- FAIL|^panic' tests.log || tail -n 60 tests.log; exit 1; }
   checks:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
