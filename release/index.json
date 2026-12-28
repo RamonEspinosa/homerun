@@ -1,18 +1,18 @@
 {
   "format": 1,
-  "number": 4,
-  "expires": 1803511233,
+  "number": 5,
+  "expires": 1803671686,
   "program": {
-    "version": "v0.3.1",
-    "tag": "v0.3.1",
-    "commit": "ca97d92136738d2214dabb51c0232ac097541950",
-    "time": 1798326924,
+    "version": "v0.3.2",
+    "tag": "v0.3.2",
+    "commit": "ad6919931d4981c9e95534546b48a0e08639cde3",
+    "time": 1798400607,
     "files": {
       "linux-arm64": {
         "homerun": {
           "asset": "homerun-linux-arm64",
-          "size": 16221143,
-          "sha256": "88c7f393fce36259bd6976baf862958a225b8f58b8c624b4087c81dd3941bb03"
+          "size": 16222710,
+          "sha256": "1ef485577945dc4cd95e6d24844039da6efe57afa7ad0ebff3af039b4cfffabd"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-arm64",
@@ -23,8 +23,8 @@
       "linux-amd64": {
         "homerun": {
           "asset": "homerun-linux-amd64",
-          "size": 17539604,
-          "sha256": "3676e238781e2ab719667ffe7bc362dc13fad86b6d2a15387d7cac6a9ce4b772"
+          "size": 17546019,
+          "sha256": "b279fc17713bde4cc85abeee6514faafcc5d8aa0a37b45b6347a9d6c27ace115"
         },
         "homerun-root": {
           "asset": "homerun-root-linux-amd64",
@@ -35,13 +35,35 @@
     }
   },
   "image": {
-    "version": "2026.12.26.2",
-    "tag": "image-2026.12.26.2",
+    "version": "2026.12.27.1",
+    "tag": "image-2026.12.27.1",
     "manifests": {
+      "arm64": {
+        "contract": 2,
+        "arch": "arm64",
+        "image_version": "2026.12.27.1",
+        "kernel_version": "6.18.71",
+        "boot_args": "console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init",
+        "files": {
+          "vmlinux": {
+            "size": 17064448,
+            "sha256": "7a17489cf2c1c96199e8d531b051c796e03bd12cbc352206516dc17bc03b301b"
+          },
+          "rootfs.img": {
+            "size": 383303680,
+            "sha256": "669eabc6c96c0d58d40931f8c1d46ab2ff4e0101cf57c128829ddb1842b60601"
+          }
+        },
+        "runner": {
+          "version": "2.339.1",
+          "size": 93126792,
+          "sha256": "e281e58381a03c67a5f4387b0323ac57c879e24872a46e14570b1ef0690f49d0"
+        }
+      },
       "x86_64": {
         "contract": 2,
         "arch": "x86_64",
-        "image_version": "2026.12.26.2",
+        "image_version": "2026.12.27.1",
         "kernel_version": "6.18.71",
         "boot_args": "i8042.noaux i8042.nomux i8042.dumbkbd console=ttyS0 reboot=k panic=1 quiet ro init=/usr/lib/ci-runners/init",
         "files": {
@@ -51,7 +73,7 @@
           },
           "rootfs.img": {
             "size": 403898368,
-            "sha256": "8bfaf736f267a53758be7bd953805f32d775ae656a6be599ceff8d5ff9bfe7f4"
+            "sha256": "64b148fa1e7108558aa86044e481397a46f66ac0a5c88513ae7ecffcfbc7318f"
           }
         },
         "runner": {
