@@ -45,7 +45,13 @@ That is all. Jobs come only from workflows that ask for this machine; setup prin
 
 Restart the Pi with `sudo reboot`, repeat step 2, and run `~/.local/bin/homerun test`.
 
-To show that the test notices a missing block, run the following in the folder from step 1. For about a minute, the block is off for VMs that run only our own scripts. The last line should be `DRILL PASSED, for IPv4 and IPv6`; it says so if this machine has no IPv6 to test with.
+Two more tests are only in the repo. Get it, unless you have it:
+
+```sh
+cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun
+```
+
+In that folder, the first one shows that the test notices a missing block. For about a minute, the block is off for VMs that run only our own scripts. The last line should be `DRILL PASSED, for IPv4 and IPv6`; it says so if this machine has no IPv6 to test with.
 
 ```sh
 sudo test/drill.sh "$HOME/.local/bin/homerun"
