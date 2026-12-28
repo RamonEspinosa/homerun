@@ -363,9 +363,17 @@ func TestOfflineChangesNothingForJobs(t *testing.T) {
 // result reports a job on a runner that then goes away.
 func (r rig) result(t *testing.T, name, result string) string {
 	t.Helper()
+	before := r.state().Next
 	v := r.startDone(t, name)
 	r.works(t, v, result)
-	time.Sleep(2 * r.runnerTimes.Report)
+	if before == nil || result == "succeeded" {
+		time.Sleep(2 * r.runnerTimes.Report)
+		return v.RunnerVersion
+	}
+	r.until(t, "the miss of "+name+" is counted", func() bool {
+		now := r.state().Next
+		return now == nil || now.Misses != before.Misses || now.Old != before.Old || !now.Rests.Equal(before.Rests)
+	})
 	return v.RunnerVersion
 }
 
