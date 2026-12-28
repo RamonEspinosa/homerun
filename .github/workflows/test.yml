@@ -1,0 +1,72 @@
+# Runs the tests for every pull request and for main, on GitHub's own runners: they are
+# free for a public repo, and strangers' code never comes to a machine of ours.
+#
+# It has no secrets and may change nothing. Releases are built and signed by hand: see
+# docs/signing.md.
+name: Tests
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  go:
+    name: ${{ matrix.part }}, ${{ matrix.kind }}
+    strategy:
+      fail-fast: false
+      matrix:
+        kind: [x86, arm]
+        part: [network, release, rest]
+    runs-on: ${{ matrix.kind == 'arm' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # some tests build earlier versions
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # Without this, the tests of the network block and of use-drive skip themselves.
+      - run: |
+          sudo sysctl kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq nftables iproute2 e2fsprogs
+      - name: go test
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          case $PART in
+            network) packages=$(go list ./internal/network/...) ;;
+            release) packages=./release ;;
+            rest) packages=$(go list ./... | grep -v -e /internal/network -e '/homerun/release$') ;;
+          esac
+          # shellcheck disable=SC2086 # one word for each package
+          go test -v $packages >tests.log 2>&1 || failed=1
+          grep -E '^(ok|FAIL|panic)' tests.log || true
+          echo; echo "Skipped here:"; grep -A1 -E '^ *--- SKIP' tests.log || echo none
+          [ -z "${failed:-}" ] || { echo; grep -B40 -E '^ *--- FAIL|^panic' tests.log; exit 1; }
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Format
+        run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - name: go vet, also for a Mac
+        run: go vet ./... && GOOS=darwin go vet ./...
+      - name: Modules
+        run: go mod verify && go mod tidy -diff
+      - name: Script of the quick start
+        run: shellcheck docs/install.sh
+      - name: Tests in Python
+        run: for t in image/test/*_test.py; do python3 "$t" || exit 1; done
