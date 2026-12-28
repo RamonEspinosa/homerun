@@ -12,7 +12,14 @@ Jobs write a lot, which is slow on an SD card and wears it out. `use-drive` move
 
 ## Use a drive
 
-1. Get the current version. In the folder of this repo: `git pull && ./install`
+1. Get the current version, and the script `use-drive`, which is only in the repo:
+
+   ```sh
+   homerun update
+   cd ~ && git clone https://github.com/RamonEspinosa/homerun && cd homerun
+   ```
+
+   If you have the folder already, run `git pull --ff-only` in it instead of the second line. If you built `homerun` from source, run `./install` there in place of `homerun update`.
 2. Connect the drive, and find its name by its size and model:
 
    ```sh
@@ -45,6 +52,8 @@ Large and scattered writes, reads and small synced writes go on at the same time
 - **It passed, but the slowest writing is below 10 MB/s:** jobs will wait for this drive at times. An SSD would not do that.
 
 ## Go back to the card
+
+In the folder of the repo:
 
 ```sh
 sudo ./use-drive back && homerun setup

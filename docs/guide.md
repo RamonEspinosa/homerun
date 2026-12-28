@@ -6,7 +6,7 @@ The [README](../README.md) says what `homerun` is for and has the commands of th
 
 ## What it costs
 
-The program is free. You need a machine, and some time once: if there is no ready [VM image](#the-vm-image) for its kind, most of it is the build of that. After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
+The program is free. You need a machine, and some minutes once to [set it up](#set-up). After that, a few minutes a year for [a new token](#the-token). GitHub announced a fee of $0.002 per minute for private jobs on your own machine in December 2025, and [put it off](https://github.blog/changelog/2025-12-16-coming-soon-simpler-pricing-and-a-better-experience-for-github-actions/); look there before you count on it.
 
 ## What is protected, and what is not
 
@@ -52,7 +52,7 @@ Caches make later runs faster. How your machine compares with GitHub's depends o
 | Docker job on a Raspberry Pi with a USB drive; 222 s at GitHub | 471 s | 388 to 430 s |
 | The same job on the Pi's SD card | 874 to 1032 s | 586 and 626 s |
 
-The build of the VM image takes up to an hour on a Raspberry Pi. You need none if a ready one is published for your kind of machine. On the laptop it took 25 minutes.
+You need not build the VM image: a ready one is published for Intel, AMD and ARM. If you want your own, the build takes up to an hour on a Raspberry Pi, and took 25 minutes on the laptop.
 
 ## homerun or Fireactions
 

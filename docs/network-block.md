@@ -135,5 +135,5 @@ It does not try other devices at home, containers or other VMs; the tests below 
 ## Tests
 
 - `go test ./internal/network/...` runs the real rules, helper and proof in an imitation of a home with Docker and Tailscale. It needs no root. It also shows that the proof fails without the block.
-- `sudo test/network-drill.sh "$(command -v homerun)"` deletes the rules and kills the watcher, the helper and Firecracker while a VM runs, on the real machine, and compares its settings with those of before. It asks first, and refuses while a job runs.
+- `sudo test/network-drill.sh "$(command -v homerun)"`, in a clone of this repo as all of these, deletes the rules and kills the watcher, the helper and Firecracker while a VM runs, on the real machine, and compares its settings with those of before. It asks first, and refuses while a job runs.
 - `sudo test/drill.sh "$(command -v homerun)"` takes the block away on the real machine, and shows that the proof then fails. Without the block, a VM can also reach the machine over IPv6, and the drill fails if the check does not see it.
