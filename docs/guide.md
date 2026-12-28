@@ -384,7 +384,7 @@ Start with `homerun status`. `homerun test` checks everything again, and `journa
 
 **How it works:** [network block](network-block.md) · [updates and recovery](updates.md) · [signing releases](signing.md) · [VM image](../image/README.md) · [how a VM is started](vm-contract.md) · [what a network must block](network-interface.md)
 
-**Changing the code:** `go test ./...` needs no network. `internal/livetest` checks the GitHub side against a private repo of yours, and needs workflows that are not in this repo; see its package comment. [Try real jobs without root](network-interface.md#trying-real-jobs-without-root) says how to run VMs without `setup`.
+**Changing the code:** `go test ./...` needs no network, and GitHub runs it for every pull request. `internal/livetest` checks the GitHub side against a private repo of yours, and needs workflows that are not in this repo; see its package comment. [Try real jobs without root](network-interface.md#trying-real-jobs-without-root) says how to run VMs without `setup`.
 
 **Bugs and ideas** go to the [issues](https://github.com/RamonEspinosa/homerun/issues). Everybody can read them, so leave out tokens and names of private repos. **A security hole** goes to GitHub's private form instead: [SECURITY.md](../SECURITY.md).
 
